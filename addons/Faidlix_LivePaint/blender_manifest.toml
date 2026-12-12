@@ -1,0 +1,21 @@
+schema_version = "1.0.0"
+id = "faidlix_live_paint"
+version = "0.1.0"
+name = "Faidlix Live Paint"
+tagline = "Paint UV tiles and transfer materials after mesh edits"
+maintainer = "Faidlix"
+type = "add-on"
+blender_version_min = "5.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Share temporary mesh and pixel data with a Blender worker"
+
+[build]
+paths = [
+    "__init__.py",
+    "atlas.py",
+    "bake.py",
+    "worker.py",
+    "README.md",
+]

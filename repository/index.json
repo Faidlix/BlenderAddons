@@ -109,6 +109,25 @@
     },
     {
       "schema_version": "1.0.0",
+      "id": "faidlix_live_paint",
+      "version": "0.1.0",
+      "name": "Faidlix Live Paint",
+      "tagline": "Paint UV tiles and transfer materials after mesh edits",
+      "maintainer": "Faidlix",
+      "type": "add-on",
+      "blender_version_min": "5.2.0",
+      "license": [
+        "SPDX:GPL-3.0-or-later"
+      ],
+      "permissions": {
+        "files": "Share temporary mesh and pixel data with a Blender worker"
+      },
+      "archive_url": "./faidlix_live_paint-0.1.0.zip",
+      "archive_size": 22095,
+      "archive_hash": "sha256:741cb2881bf8ec893805f130ee70c66a9759b599cd7e3c094b8ff9b5c8c5fca9"
+    },
+    {
+      "schema_version": "1.0.0",
       "id": "faidlix_paint",
       "name": "Faidlix Paint",
       "tagline": "Fill an entire paint layer, mask, or selected UV island",

@@ -38,6 +38,12 @@
       "update_order": 50
     },
     {
+      "package_id": "faidlix_live_paint",
+      "display_name": "Faidlix Live Paint",
+      "common_features": ["update_all"],
+      "update_order": 55
+    },
+    {
       "package_id": "faidlix_paint",
       "display_name": "Faidlix Paint",
       "common_features": ["update_all"],
