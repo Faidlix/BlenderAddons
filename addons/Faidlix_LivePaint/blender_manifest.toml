@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "faidlix_live_paint"
-version = "0.1.0"
+version = "0.1.1"
 name = "Faidlix Live Paint"
 tagline = "Paint UV tiles and transfer materials after mesh edits"
 maintainer = "Faidlix"
@@ -17,5 +17,6 @@ paths = [
     "atlas.py",
     "bake.py",
     "worker.py",
+    "preview.py",
     "README.md",
 ]

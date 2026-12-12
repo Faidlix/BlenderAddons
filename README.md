@@ -17,7 +17,7 @@ Blender Repository URL：
 - [Faidlix_Fbx ZipExporter 1.8.10](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_fbx_zip_exporter-1.8.10.zip)：選擇 Actions 與材質貼圖後輸出 FBX ZIP；Loop Pose 會讀寫每個 Action 的循環設定並同步多骨架列，打包進度顯示於狀態列。
 - [Faidlix Manager 1.1.7](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_manager-1.1.7.zip)：選配的共通功能與固定於側邊欄頂端的「全部更新」控制列。
 - [Faidlix_Outliner 0.2.17](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_outliner-0.2.17.zip)：階層選取與批次顯示控制。
-- [Faidlix Live Paint 0.1.0](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_live_paint-0.1.0.zip) 支援獨立 UV4 繪色、改面重投影、浮雕筆刷與指定 UV 烘焙。測試版尚未達穩定 60 FPS。
+- [Faidlix Live Paint 0.1.1](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_live_paint-0.1.1.zip) 支援獨立 UV4 繪色、Remesh 修改器預覽、改面重投影、浮雕筆刷與指定 UV 烘焙。測試版尚未達穩定 60 FPS。
 - [Faidlix Paint 0.4.8](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_paint-0.4.8.zip)：整層、遮罩與 UV 島填色。
 - [Faidlix_Weight 1.3.6](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_weight-1.3.6.zip)：選取點權重鏡射、Ctrl+P Parent 動態目標名稱與無需重啟 Blender 的線上更新。
 

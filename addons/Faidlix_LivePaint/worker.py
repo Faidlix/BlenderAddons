@@ -28,6 +28,41 @@ def rebuild(g, name):
     return mesh
 
 
+def fill_misses(mesh, new, size, old, rgba, dst, key):
+    """只修補射線沒有命中的像素，黑色筆畫的 Alpha 為 1，必須原樣保留。"""
+    from mathutils.bvhtree import BVHTree
+    from mathutils import Vector
+    grid = int(np.ceil(np.sqrt(len(new['count']))))
+    pitch = size // grid
+    n = len(new['count'])
+    # 先排除圖集右方、下方和最後一排的空格。
+    usable = grid*pitch
+    mask = dst[:usable,:usable,3] < .5
+    mask[(n//grid)*pitch:, (n%grid)*pitch:] = False
+    if not mask.any():
+        return
+    if key == b.NORMAL:
+        dst[:usable,:usable][mask] = (.5,.5,1.,1.)
+        return
+    starts = np.cumsum(new['count'])-new['count']
+    tree = None
+    for row in range(grid):
+        offset = row*pitch
+        y,x = np.nonzero(mask[offset:offset+pitch])
+        if not len(x):
+            continue
+        ids, inverse = np.unique(row*grid+x//pitch,return_inverse=True)
+        if tree is None:
+            centers = np.add.reduceat(new['xyz'][new['vi']],starts,axis=0)/new['count'][:,None]
+            tri = a.read(mesh.loop_triangles,'loops',3)
+            vi = old['vi'][tri]
+            tree = BVHTree.FromPolygons(old['xyz'].tolist(),vi.tolist(),all_triangles=True)
+            texel = np.clip((old['uv'][tri].mean(1)*size).astype(int),0,size-1)
+        nearest = [tree.find_nearest(Vector(centers[f]))[2] for f in ids]
+        u,v=texel[nearest].T
+        dst[offset+y,x] = rgba[v,u][inverse]
+
+
 def transfer(old, new, layers, ray):
     """以保留的面角 UV 重新取樣，UV 已破壞時使用舊幾何作為射線來源。"""
     size = next(iter(layers.values())).shape[0]
@@ -57,13 +92,16 @@ def transfer(old, new, layers, ray):
     try:
         for key, rgba in layers.items():
             src = b.image("Source", size, key)
-            out = b.image("Destination", size, key)
+            out = bpy.data.images.new("Destination",size,size,alpha=True,float_buffer=True)
+            out.colorspace_settings.name=src.colorspace_settings.name
             b.write(src, rgba)
             mat = b.material("Working", "Source", {key:src} if key != "AO" else
                              {b.BASE:src, key:src})
             try:
                 b.bake(mesh, [mat], 'Source', 'Target', out, key, margin, previous, dist)
                 dst = b.pixels(out)
+                if project:
+                    fill_misses(previous,new,size,old,rgba,dst,key)
                 if exact.any():
                     # 分列處理，避免一次建立整張 4K 圖的額外暫存副本。
                     for row in range(grid):

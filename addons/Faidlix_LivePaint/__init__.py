@@ -12,9 +12,9 @@ from bpy.app.handlers import persistent
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty,
                        IntProperty, PointerProperty, StringProperty)
 import numpy as np
-from . import atlas as a, bake as b, worker
+from . import atlas as a, bake as b, worker, preview as pv
 
-ADDON_VERSION = "0.1.0"
+ADDON_VERSION = "0.1.1"
 WORK = "Faidlix_PaintUV"
 _queue = {}
 _job = None
@@ -39,7 +39,7 @@ class LP_State(bpy.types.PropertyGroup):
     snapshot: PointerProperty(type=bpy.types.Mesh)
     original: CollectionProperty(type=LP_Slot)
     preview: BoolProperty(default=True)
-    auto: BoolProperty(name="改面後自動重投影", default=True)
+    auto: BoolProperty(name="改面後自動重投影", default=True,update=lambda self,ctx:enqueue(self.id_data))
     message: StringProperty()
     ray: FloatProperty(name="投射距離", min=0, subtype='DISTANCE',
                        description="0 表示以包圍盒對角線的 2.5% 自動估算")
@@ -90,6 +90,7 @@ def snapshot(obj):
 
 def show_work(obj, enabled):
     state = obj.faidlix_lp
+    pv.clear(obj)
     for i, slot in enumerate(obj.material_slots):
         if enabled:
             slot.link = 'OBJECT'
@@ -105,6 +106,8 @@ def show_work(obj, enabled):
     if uv in obj.data.uv_layers:
         obj.data.uv_layers.active = obj.data.uv_layers[uv]
     state.preview = enabled
+    if enabled and pv.needed(obj):
+        enqueue(obj)
 
 
 def reserve(mesh):
@@ -295,12 +298,20 @@ def commit(obj, new, result):
     if s.preview:
         obj.data.uv_layers.active = obj.data.uv_layers[s.layer]
     snapshot(obj)
+    if pv.needed(obj):
+        enqueue(obj)
     s.message = "已同步 %d 面" % len(new['count'])
 
 
 def synchronize(obj, force=False):
     check_owner(obj)
     old, new = current(obj)
+    if a.signature(old)==a.signature(new) and pv.needed(obj):
+        g=pv.evaluated(obj)
+        layers={k:b.pixels(im) for k,im in b.maps(obj.faidlix_lp.work).items()}
+        pv.finish(obj,g,dict(worker.transfer(old,g,layers,obj.faidlix_lp.ray)))
+        return
+    pv.clear(obj)
     if not force and a.signature(old) == a.signature(new):
         if not np.array_equal(old['xyz'], new['xyz']):
             snapshot(obj)
@@ -318,12 +329,33 @@ def launch(obj):
     global _job
     s = obj.faidlix_lp
     old, new = current(obj)
+    preview=False
     if a.signature(old) == a.signature(new):
         if not np.array_equal(old['xyz'], new['xyz']):
             snapshot(obj)
-        return
+            old=new
+        if not pv.needed(obj):
+            if pv.modifier(obj):
+                pv.clear(obj)
+                s.message="已恢復原工作圖"
+            return
+        mod=pv.modifier(obj)
+        if mod and obj.modifiers[-1]!=mod:
+            pv.clear(obj)
+            mod=None
+        new=pv.evaluated(obj)
+        if not len(new['count']):
+            pv.clear(obj)
+            return
+        if mod and mod.node_group.get('ready')==pv.key(new,obj):
+            return
+        preview=True
+    else:
+        pv.clear(obj)
     check_owner(obj)
     a.layout(new['count'], size_of(s))
+    if preview:
+        pv.quick(obj,new)
     tmp = tempfile.TemporaryDirectory(prefix="FaidlixLivePaint-")
     directory = Path(tmp.name)
     data = {prefix+k:v for prefix,g in [('old_',old), ('new_',new)] for k,v in g.items()}
@@ -338,7 +370,7 @@ def launch(obj):
     with open(directory/'log.txt','w',encoding='utf8') as log:
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
                                 creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-    _job = (obj.session_uid, proc, tmp, stamps, a.signature(new,True), s.snapshot.session_uid)
+    _job = (obj.session_uid, proc, tmp, stamps, a.signature(new,True), s.snapshot.session_uid,preview,s.ray)
     s.message = "正在背景重投影，舊圖保留至完成"
 
 
@@ -353,7 +385,7 @@ def lookup(uid):
 
 def collect():
     global _job
-    uid, proc, tmp, stamps, expected, previous = _job
+    uid, proc, tmp, stamps, expected, previous, preview, ray = _job
     if proc.poll() is None:
         return
     obj = lookup(uid)
@@ -367,14 +399,21 @@ def collect():
         if proc.returncode:
             print((root/'log.txt').read_text(encoding='utf8', errors='replace')[-2500:])
             raise ValueError("背景重投影失敗，保留原圖，請查看系統主控台")
-        new = a.geometry(obj.data, obj.faidlix_lp.layer)
+        if preview and (not pv.needed(obj) or changed(obj)):
+            pv.clear(obj)
+            enqueue(obj)
+            return
+        new = pv.evaluated(obj) if preview else a.geometry(obj.data, obj.faidlix_lp.layer)
         actual = {k:(im.session_uid,zlib.crc32(b.pixels(im))) for k,im in b.maps(obj.faidlix_lp.work).items()}
-        if expected != a.signature(new,True) or actual != stamps:
+        if ray!=obj.faidlix_lp.ray or expected != a.signature(new,True) or actual != stamps:
             obj.faidlix_lp.message = "模型或筆畫已變更，已捨棄過期結果"
             enqueue(obj)
             return
         result = {k:np.load(root/('out_'+k+'.npy'), allow_pickle=False) for k in stamps}
-        commit(obj,new,result)
+        if preview:
+            pv.finish(obj,new,result)
+        else:
+            commit(obj,new,result)
     except Exception as e:
         traceback.print_exc()
         if obj:
@@ -399,6 +438,8 @@ def tick():
                 if obj and (obj.mode != 'OBJECT' or in_group(obj)):
                     continue
                 _queue.pop(uid, None)
+                if obj and not obj.faidlix_lp.auto:
+                    pv.clear(obj)
                 if obj and obj.faidlix_lp.auto and obj.data.polygons:
                     try:
                         launch(obj)
@@ -440,6 +481,9 @@ def stop_jobs(*args):
 def reload_jobs(*args):
     for obj in bpy.data.objects:
         if active_mesh(obj) and obj.faidlix_lp.auto:
+            mod=pv.modifier(obj)
+            if mod and 'ready' in mod.node_group:
+                del mod.node_group['ready']
             enqueue(obj)
 
 
@@ -576,6 +620,8 @@ def setup_brush(tool,settings,key):
 
 def begin_group(ctx, members, key):
     """只合併臨時繪製表面，原物件各自的圖像直接共用給對應材質。"""
+    if any(active_mesh(o) and pv.needed(o) for o in members):
+        raise ValueError('請先關閉或套用重建修改器')
     if len(members)<2 or any(not active_mesh(o) or changed(o) for o in members):
         raise ValueError("請先開始繪製並同步至少兩個選取物件")
     vertices, faces, coords, indices, mats = [], [], [], [], []
@@ -705,6 +751,8 @@ class LP_OT_action(bpy.types.Operator):
             elif self.action=='SYNC':
                 synchronize(obj,force=True)
             elif self.action in {'PAINT','RELIEF','DEPTH'}:
+                if pv.needed(obj):
+                    raise ValueError("請先關閉或套用重建修改器，再繪製工作圖")
                 if changed(obj):
                     enqueue(obj,0)
                     raise ValueError("請先完成工作 UV 同步，再開始繪製")
@@ -762,6 +810,8 @@ class LP_PT_main(bpy.types.Panel):
         box.prop(s,'auto')
         if s.message:
             box.label(text=s.message)
+        if pv.needed(obj):
+            box.label(text='套用上游修改器後可繼續繪製',icon='INFO')
         box.prop(s,'ray')
         row=box.row(align=True)
         button(row,'SHOW','檢視原材質' if s.preview else '顯示工作圖','Compare','切換來源與工作材質')
@@ -819,6 +869,9 @@ def handlers_list():
 
 def unregister():
     stop_jobs()
+    for obj in getattr(bpy.data,'objects',()):
+        if active_mesh(obj) and pv.modifier(obj):
+            pv.clear(obj)
     if bpy.app.timers.is_registered(reload_jobs):
         bpy.app.timers.unregister(reload_jobs)
     if bpy.app.timers.is_registered(tick):

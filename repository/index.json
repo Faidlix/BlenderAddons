@@ -110,7 +110,7 @@
     {
       "schema_version": "1.0.0",
       "id": "faidlix_live_paint",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "name": "Faidlix Live Paint",
       "tagline": "Paint UV tiles and transfer materials after mesh edits",
       "maintainer": "Faidlix",
@@ -122,9 +122,9 @@
       "permissions": {
         "files": "Share temporary mesh and pixel data with a Blender worker"
       },
-      "archive_url": "./faidlix_live_paint-0.1.0.zip",
-      "archive_size": 22095,
-      "archive_hash": "sha256:741cb2881bf8ec893805f130ee70c66a9759b599cd7e3c094b8ff9b5c8c5fca9"
+      "archive_url": "./faidlix_live_paint-0.1.1.zip",
+      "archive_size": 26094,
+      "archive_hash": "sha256:ee49492d691d95a25418a68416b9c584f8184bc4f7eccc78c62a8c0618c863fa"
     },
     {
       "schema_version": "1.0.0",

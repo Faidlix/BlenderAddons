@@ -8,11 +8,11 @@ import tempfile
 import zipfile
 
 root=Path(__file__).resolve().parents[1]
-archive=root.parents[1]/"repository"/"faidlix_live_paint-0.1.0.zip"
+archive=root.parents[1]/"repository"/"faidlix_live_paint-0.1.1.zip"
 with zipfile.ZipFile(archive) as z:
-    assert set(z.namelist())=={'README.md','__init__.py','atlas.py','bake.py','worker.py','blender_manifest.toml'}
+    assert set(z.namelist())=={'README.md','__init__.py','atlas.py','preview.py','bake.py','worker.py','blender_manifest.toml'}
     for name in z.namelist():
-        assert z.read(name).replace(b"\r\n",b"\n")== (root/name).read_bytes().replace(b"\r\n",b"\n"),name
+        assert z.read(name).replace(b'\r\n',b'\n')==(root/name).read_bytes().replace(b'\r\n',b'\n'),name
 
 probe="""
 import bpy, addon_utils
