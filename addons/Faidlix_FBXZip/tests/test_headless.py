@@ -6,6 +6,7 @@ import bpy
 import importlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import zipfile
@@ -17,8 +18,8 @@ addon_module = os.environ.get('FBXZIP_ADDON_MODULE', 'Faidlix_FBXZip')
 sys.path.insert(0, addon_parent)
 addon = importlib.import_module(addon_module)
 addon.register()
-assert getattr(addon,'bl_info',{'version':addon.ADDON_VERSION})['version'] == (1, 8, 10)
-assert addon.ADDON_VERSION == (1, 8, 10)
+assert getattr(addon,'bl_info',{'version':addon.ADDON_VERSION})['version'] == (1, 8, 11)
+assert addon.ADDON_VERSION == (1, 8, 11)
 assert addon.PACKAGE_ID == 'faidlix_fbx_zip_exporter'
 assert getattr(addon,'bl_info',{'name':addon.FBXZIP_PT_panel.bl_label})['name'] == 'Faidlix_Fbx ZipExporter'
 assert addon.FBXZIP_PT_panel.bl_label == 'Faidlix_Fbx ZipExporter'
@@ -124,6 +125,8 @@ assert addon._object_images([obj]) == [used]
 assert addon._all_material_images([obj]) == [used, unused]
 assert addon._safe_output_name('Renamed.jpg', 'Original.png') == 'Renamed.png'
 with tempfile.TemporaryDirectory(prefix='fbxzip_smoke_') as folder:
+    blend_path = Path(folder)/'source.blend'
+    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend_path)) == {'FINISHED'}
     package = Path(folder)/'smoke.zip'
     result = bpy.ops.export_scene.fbx_zip(filepath=str(package), use_selection=True, bake_anim=False)
     assert result == {'FINISHED'}, result
@@ -131,6 +134,14 @@ with tempfile.TemporaryDirectory(prefix='fbxzip_smoke_') as folder:
         assert archive.testzip() is None
         assert set(archive.namelist()) == {'smoke.fbx', 'UsedGenerated.png'}, archive.namelist()
     assert tex.image == used and obj.active_material == material
+    assert used.packed_file and not unused.packed_file
+    readback_path = shutil.copyfile(blend_path, Path(folder)/'readback.blend')
+    with bpy.data.libraries.load(str(readback_path)) as (source, saved):
+        saved.images = [used.name, unused.name]
+    saved_used, saved_unused = saved.images
+    assert saved_used.packed_file and not saved_unused.packed_file
+    bpy.data.images.remove(saved_used)
+    bpy.data.images.remove(saved_unused)
 
     addon._refresh_material_items(bpy.context.window_manager, [obj], preserve=False)
     assert len(bpy.context.window_manager.fbxzip_material_items) == 1
@@ -166,6 +177,7 @@ with tempfile.TemporaryDirectory(prefix='fbxzip_smoke_') as folder:
     assert result == {'FINISHED'}, result
     with zipfile.ZipFile(all_package) as archive:
         assert set(archive.namelist()) == {'all_textures.fbx', 'UsedGenerated.png', 'UnusedGenerated.png'}
+    assert unused.packed_file
 
     unused.filepath = '//Left/Duplicate.png'
     duplicate = bpy.data.images.new('DuplicateGenerated', width=64, height=16)

@@ -80,16 +80,16 @@
       "id": "faidlix_fbx_zip_exporter",
       "name": "Faidlix_Fbx ZipExporter",
       "tagline": "Export selected actions and material textures to FBX ZIP",
-      "version": "1.8.10",
+      "version": "1.8.11",
       "type": "add-on",
       "maintainer": "Faidlix",
       "license": [
         "SPDX:MIT"
       ],
       "blender_version_min": "5.2.0",
-      "archive_url": "./faidlix_fbx_zip_exporter-1.8.10.zip",
-      "archive_size": 21066,
-      "archive_hash": "sha256:e52c3fdfa4238acdcc420efed29722ebf509767226505150b6ed422438247afe"
+      "archive_url": "./faidlix_fbx_zip_exporter-1.8.11.zip",
+      "archive_size": 21537,
+      "archive_hash": "sha256:e3d825722584adc5ad89424619fea4d384b6994b0ce0e56144e1f894b5b3ebb1"
     },
     {
       "schema_version": "1.0.0",

@@ -1,13 +1,14 @@
 """Export selected Blender objects, Actions, and used textures as an FBX ZIP.
 
 Use the Faidlix sidebar button to open the export dialog; configure FBX, Action,
-Unity loop, material, and texture options there before exporting.
+Unity loop, material, and texture options there before exporting. Save a new
+.blend once before export so included textures can be packed into that file.
 """
 
 bl_info = {
     "name": "Faidlix_Fbx ZipExporter",
     "author": "Faidlix",
-    "version": (1, 8, 10),
+    "version": (1, 8, 11),
     "blender": (5, 2, 0),
     "location": "View3D > Sidebar > Faidlix",
     "description": "Export FBX with adjustable Blender FBX options and package used textures into a ZIP.",
@@ -39,7 +40,7 @@ from bpy_extras.io_utils import ExportHelper
 from bl_operators.presets import AddPresetBase
 
 
-ADDON_VERSION = (1, 8, 10)
+ADDON_VERSION = (1, 8, 11)
 PACKAGE_ID = "faidlix_fbx_zip_exporter"
 ACTION_LOOP_KEY = "_faidlix_action_loop"
 REPOSITORY_URL = (
@@ -1327,6 +1328,12 @@ class FBXZIP_OT_export(Operator, ExportHelper):
     use_metadata: BoolProperty(name="Metadata", default=True)
     package_textures: BoolProperty(name="打包貼圖", default=True)
     package_all_textures: BoolProperty(name="收集全部貼圖", default=False)
+    package_used_textures: BoolProperty(
+        name="只收集有用到的",
+        get=lambda self: not self.package_all_textures,
+        set=lambda self, value: setattr(self, "package_all_textures", not value),
+        options={'SKIP_SAVE'},
+    )
     keep_fbx: BoolProperty(name="Keep FBX in ZIP", default=True)
     select_actions: BoolProperty(name="選擇要打包的 Actions", default=True)
 
@@ -1352,12 +1359,8 @@ class FBXZIP_OT_export(Operator, ExportHelper):
         row.prop(self, "package_textures", text="打包貼圖")
         options = row.row(align=True)
         options.enabled = self.package_textures
-        options.prop(
-            self,
-            "package_all_textures",
-            text="收集全部貼圖" if self.package_all_textures else "只收集有用到的",
-            toggle=True,
-        )
+        options.prop(self, "package_used_textures", toggle=False)
+        options.prop(self, "package_all_textures", toggle=False)
         options.operator(FBXZIP_OT_texture_settings.bl_idname, text="貼圖設定…")
         box.prop(self, "keep_fbx")
         material_box = layout.box()
@@ -1456,11 +1459,16 @@ class FBXZIP_OT_export(Operator, ExportHelper):
                 return {"CANCELLED"}
         else:
             selected_actions = []
+        texture_items = []
         if self.package_textures:
             _refresh_texture_items(context.window_manager, objects, self.package_all_textures, preserve=True)
             if _texture_conflicts(context.window_manager.fbxzip_texture_items):
                 bpy.ops.export_scene.fbx_zip_texture_settings('INVOKE_DEFAULT')
                 self.report({"WARNING"}, "請在貼圖設定中選擇同名貼圖後再輸出")
+                return {"CANCELLED"}
+            texture_items = [item for item in context.window_manager.fbxzip_texture_items if item.include]
+            if texture_items and not bpy.data.filepath:
+                self.report({"ERROR"}, "請先儲存 .blend，再匯出並封裝貼圖")
                 return {"CANCELLED"}
         output_zip = os.path.abspath(self.filepath)
         os.makedirs(os.path.dirname(output_zip), exist_ok=True)
@@ -1477,20 +1485,18 @@ class FBXZIP_OT_export(Operator, ExportHelper):
                 nodes = _all_image_nodes(objects)
                 packaged = []
                 if self.package_textures:
-                    texture_items = {
-                        item.image_name: item
-                        for item in context.window_manager.fbxzip_texture_items
-                        if item.include
-                    }
+                    textures_to_save = []
                     texture_total = max(1, len(texture_items))
-                    for texture_index, (image_name, item) in enumerate(texture_items.items(), 1):
+                    for texture_index, item in enumerate(texture_items, 1):
                         progress.update(
                             8 + int(27 * (texture_index - 1) / texture_total),
                             f"收集貼圖 {texture_index}/{len(texture_items)}",
                         )
-                        image = bpy.data.images.get(image_name)
+                        image = bpy.data.images.get(item.image_name)
                         if not image:
-                            continue
+                            raise RuntimeError(f"找不到貼圖：{item.image_name}")
+                        if image.library:
+                            raise RuntimeError(f"請先將外部資料庫貼圖轉為本機資料：{image.name}")
                         name = _safe_output_name(item.output_name, item.default_name)
                         destination = os.path.join(temp_dir, name)
                         source = bpy.path.abspath(image.filepath, library=image.library) if image.filepath else ""
@@ -1506,6 +1512,22 @@ class FBXZIP_OT_export(Operator, ExportHelper):
                         if not ok:
                             raise RuntimeError(f'無法收集貼圖：{image.name}（{source or image.source}）')
                         packaged.append(destination)
+                        textures_to_save.append((image, destination))
+                    if textures_to_save:
+                        progress.update(35, "封裝貼圖並儲存 .blend")
+                        for image, destination in textures_to_save:
+                            if not image.packed_file or image.is_dirty:
+                                try:
+                                    with open(destination, "rb") as handle:
+                                        data = handle.read()
+                                    image.pack(data=data, data_len=len(data))
+                                except RuntimeError as exc:
+                                    raise RuntimeError(f"無法封裝貼圖：{image.name}（{exc}）") from exc
+                            if not image.packed_file:
+                                raise RuntimeError(f"無法封裝貼圖：{image.name}")
+                        if bpy.ops.wm.save_mainfile(filepath=bpy.data.filepath) != {'FINISHED'}:
+                            raise RuntimeError("無法儲存 .blend，已取消 ZIP 匯出")
+                    for image, destination in textures_to_save:
                         staged = bpy.data.images.load(destination, check_existing=False)
                         staged.colorspace_settings.name = image.colorspace_settings.name
                         staged.alpha_mode = image.alpha_mode
