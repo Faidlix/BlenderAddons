@@ -1,4 +1,8 @@
-# Faidlix_BakeMap 2.3.34
+# Faidlix_BakeMap 2.3.35
+
+Roughness Output includes Diffuse Alpha. Packed outputs use the Roughness
+resolution and automatically bake the host map. Diffuse RGB connects to Base
+Color and Alpha connects to Roughness. Pack excludes intermediate Roughness.
 
 In the UV Editor, use the ByIsland entries in the U menu to unwrap each
 selected existing UV island with Angle Based, Conformal, or Minimum Stretch.

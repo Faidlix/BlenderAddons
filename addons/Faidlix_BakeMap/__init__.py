@@ -4,13 +4,14 @@ Enable the extension, configure ReferenceObject/TargetObject in the 3D View
 sidebar, then run New Bake Material, Re Bake Map, or Background Bake. In UV
 Edit Mode, use U > Unwrap for ByIsland methods, or use the Material Maps menu and UV Counterparts toggle in the UV
 Editor header. Press M > To Nearest to merge selected UVs or whole islands to
-their nearest seam counterpart.
+their nearest seam counterpart. Roughness Output can pack Roughness into
+Diffuse or Metallic Alpha using the Roughness map resolution.
 """
 
 bl_info = {
     "name": "Faidlix_BakeMap",
     "author": "Faidlix",
-    "version": (2, 3, 34),
+    "version": (2, 3, 35),
     "blender": (5, 2, 0),
     "location": "3D Viewport > Sidebar > Faidlix",
     "description": "Bake maps from a ReferenceObject to a TargetObject",
@@ -50,7 +51,7 @@ from bpy_extras import view3d_utils
 
 
 ADDON_TAG = "Faidlix_BakeMap"
-ADDON_VERSION = (2, 3, 34)
+ADDON_VERSION = (2, 3, 35)
 PACKAGE_ID = "faidlix_bakemap"
 GITHUB_REPOSITORY_URL = (
     "https://raw.githubusercontent.com/"
@@ -87,7 +88,14 @@ SOURCE_SCOPE_ITEMS = [
 ROUGHNESS_OUTPUT_ITEMS = [
     ('SEPARATE', "Separate Map", "Create a standalone Roughness texture"),
     ('METALLIC_ALPHA', "Metallic Alpha", "Pack Roughness into the Metallic texture alpha channel"),
+    ('DIFFUSE_ALPHA', "Diffuse Alpha", "Pack Roughness into the Diffuse alpha channel"),
 ]
+
+
+def _roughness_alpha_target(settings):
+    if not settings or not settings.bake_roughness:
+        return None
+    return {'METALLIC_ALPHA': 'Metallic', 'DIFFUSE_ALPHA': 'Diffuse'}.get(settings.roughness_output)
 SMART_UV_SETTINGS = {
     "angle_limit": math.radians(30.0),
     "margin_method": 'SCALED',
@@ -1119,12 +1127,14 @@ def _connect_results(materials, images, settings=None):
             _replace_input_link(tree, metallic.outputs['Color'], principled.inputs['Metallic'])
         if 'Roughness' in images:
             roughness = _image_node(material, images['Roughness'], 'Roughness')
-            if settings and settings.roughness_output == 'METALLIC_ALPHA' and 'Metallic' in images:
-                _pack_roughness_alpha(images['Metallic'], images['Roughness'])
+            packed_target = _roughness_alpha_target(settings)
+            if packed_target in images:
+                _pack_roughness_alpha(images[packed_target], images['Roughness'])
                 images['Roughness']['faidlix_intermediate_map'] = True
-                roughness.label = "Roughness Bake Source (packed to Metallic Alpha)"
+                roughness.label = f"Roughness Bake Source (packed to {packed_target} Alpha)"
                 roughness.hide = True
-                _replace_input_link(tree, metallic.outputs['Alpha'], principled.inputs['Roughness'])
+                packed_node = _image_node(material, images[packed_target], packed_target)
+                _replace_input_link(tree, packed_node.outputs['Alpha'], principled.inputs['Roughness'])
             else:
                 if 'faidlix_intermediate_map' in images['Roughness']:
                     del images['Roughness']['faidlix_intermediate_map']
@@ -1134,6 +1144,7 @@ def _connect_results(materials, images, settings=None):
 
 
 def _pack_roughness_alpha(metallic_image, roughness_image):
+    metallic_image.alpha_mode = 'CHANNEL_PACKED'
     width, height = map(int, roughness_image.size)
     if tuple(map(int, metallic_image.size)) != (width, height):
         metallic_image.scale(width, height)
@@ -1155,8 +1166,9 @@ def _selected_material_images(material, settings):
         for pass_name, _bake_type, property_name in BAKE_PASSES
         if getattr(settings, property_name)
     }
-    if settings.bake_roughness and settings.roughness_output == 'METALLIC_ALPHA':
-        selected.add('Metallic')
+    packed_target = _roughness_alpha_target(settings)
+    if packed_target:
+        selected.add(packed_target)
     for pass_name, _bake_type, property_name in BAKE_PASSES:
         if pass_name not in selected:
             continue
@@ -1430,13 +1442,14 @@ def _supports_multi_workflows(settings):
 
 def _selected_passes(settings):
     selected = {name for name, _bake_type, prop in BAKE_PASSES if getattr(settings, prop)}
-    if settings.bake_roughness and settings.roughness_output == 'METALLIC_ALPHA':
-        selected.add('Metallic')
+    packed_target = _roughness_alpha_target(settings)
+    if packed_target:
+        selected.add(packed_target)
     return [(name, bake_type) for name, bake_type, _prop in BAKE_PASSES if name in selected]
 
 
 def _settings_map_size(settings, pass_name):
-    if settings.bake_roughness and settings.roughness_output == 'METALLIC_ALPHA' and pass_name in {'Metallic', 'Roughness'}:
+    if _roughness_alpha_target(settings) and pass_name in {_roughness_alpha_target(settings), 'Roughness'}:
         prefix = 'roughness'
         value = getattr(settings, f"{prefix}_size")
         if value == 'CUSTOM':
@@ -1467,7 +1480,7 @@ def _ensure_mapping_outputs(mapping, settings=None):
 
 def _mapping_map_size(mapping, pass_name, settings=None):
     target_pass = pass_name
-    if settings and settings.bake_roughness and settings.roughness_output == 'METALLIC_ALPHA' and pass_name in {'Metallic', 'Roughness'}:
+    if _roughness_alpha_target(settings) and pass_name in {_roughness_alpha_target(settings), 'Roughness'}:
         target_pass = 'Roughness'
     output = next((item for item in mapping.outputs if item.pass_name == target_pass), None)
     if output is None:
@@ -3497,7 +3510,7 @@ class FAIDLIX_OT_bake(Operator):
         if not passes:
             self.report({'ERROR'}, "Select at least one Bake Map")
             return {'CANCELLED'}
-        if settings.bake_diffuse and not any((settings.diffuse_color, settings.diffuse_direct, settings.diffuse_indirect)):
+        if any(name == 'Diffuse' for name, _ in _selected_passes(settings)) and not any((settings.diffuse_color, settings.diffuse_direct, settings.diffuse_indirect)):
             self.report({'ERROR'}, "Diffuse needs at least one Contribution")
             return {'CANCELLED'}
         if settings.workflow == 'ATLAS' and _uv_has_overlap(target, uv_layer):
@@ -3720,7 +3733,7 @@ class FAIDLIX_OT_background_bake(Operator):
         if not passes:
             self.report({'ERROR'}, "Select at least one Bake Map")
             return {'CANCELLED'}
-        if settings.bake_diffuse and not any((settings.diffuse_color, settings.diffuse_direct, settings.diffuse_indirect)):
+        if any(name == 'Diffuse' for name, _ in _selected_passes(settings)) and not any((settings.diffuse_color, settings.diffuse_direct, settings.diffuse_indirect)):
             self.report({'ERROR'}, "Diffuse needs at least one Contribution")
             return {'CANCELLED'}
         if settings.workflow == 'ATLAS' and _uv_has_overlap(target, _get_target_uv(settings)):
@@ -4100,15 +4113,16 @@ class FAIDLIX_PT_bakemap(Panel):
                     group.prop_search(mapping, "target_uv_name", settings.target_object.data, "uv_layers", text="Target UV")
                 group.prop(mapping, "texture_name", text="Texture Name")
                 for pass_name, _bake_type, enabled_prop in BAKE_PASSES:
-                    packed_pair = settings.bake_roughness and settings.roughness_output == 'METALLIC_ALPHA'
-                    if pass_name == 'Metallic' and packed_pair:
+                    packed_target = _roughness_alpha_target(settings)
+                    packed_pair = packed_target is not None
+                    if pass_name == packed_target:
                         continue
-                    if getattr(settings, enabled_prop) or (pass_name == 'Metallic' and packed_pair):
+                    if getattr(settings, enabled_prop) or (pass_name == packed_target):
                         output = next(
                             (item for item in mapping.outputs if item.pass_name == pass_name),
                             None,
                         )
-                        output_label = "Metallic / Roughness" if pass_name == 'Roughness' and packed_pair else None
+                        output_label = f"{packed_target} / Roughness" if pass_name == 'Roughness' and packed_pair else None
                         if output:
                             self._draw_output_item(group, output, output_label)
                         else:
@@ -4140,20 +4154,23 @@ class FAIDLIX_PT_bakemap(Panel):
         grid.prop(settings, "bake_roughness", toggle=True)
         if settings.bake_roughness:
             box.label(text="Roughness Output")
-            self._draw_enum_buttons(box, settings, "roughness_output", ROUGHNESS_OUTPUT_ITEMS, 2)
+            self._draw_enum_buttons(box, settings, "roughness_output", ROUGHNESS_OUTPUT_ITEMS, 3)
             if settings.roughness_output == 'METALLIC_ALPHA' and not settings.bake_metallic:
                 box.label(text="Metallic will also be baked into RGB", icon='INFO')
+            if settings.roughness_output == 'DIFFUSE_ALPHA' and not settings.bake_diffuse:
+                box.label(text="Diffuse will also be baked into RGB", icon='INFO')
         if workflow != 'MULTI':
             box.separator()
             box.prop(settings, "texture_name", text="Texture Name")
             for pass_name, _bake_type, enabled_prop in BAKE_PASSES:
-                packed_pair = settings.bake_roughness and settings.roughness_output == 'METALLIC_ALPHA'
-                if pass_name == 'Metallic' and packed_pair:
+                packed_target = _roughness_alpha_target(settings)
+                packed_pair = packed_target is not None
+                if pass_name == packed_target:
                     continue
-                if getattr(settings, enabled_prop) or (pass_name == 'Metallic' and packed_pair):
-                    size_label = "Metallic / Roughness" if pass_name == 'Roughness' and packed_pair else pass_name
+                if getattr(settings, enabled_prop) or (pass_name == packed_target):
+                    size_label = f"{packed_target} / Roughness" if pass_name == 'Roughness' and packed_pair else pass_name
                     self._draw_map_size(box, settings, pass_name, label=size_label)
-        if settings.bake_diffuse:
+        if settings.bake_diffuse or _roughness_alpha_target(settings) == 'Diffuse':
             box.separator()
             box.label(text="Diffuse Contributions")
             row = box.row(align=True)
