@@ -2,14 +2,14 @@
 
 Use the Faidlix sidebar button to open the export dialog; configure FBX, Action,
 Unity loop, material, and texture options there before exporting. FBX: Include
-shows scope counts and provides checkboxes for object types. Texture export
+groups scope counts and object types in collapsible sections. Texture export
 packs included images and saves the .blend before producing the ZIP.
 """
 
 bl_info = {
     "name": "Faidlix_Fbx ZipExporter",
     "author": "Faidlix",
-    "version": (1, 8, 13),
+    "version": (1, 8, 14),
     "blender": (5, 2, 0),
     "location": "View3D > Sidebar > Faidlix",
     "description": "Export FBX with adjustable Blender FBX options and package used textures into a ZIP.",
@@ -41,7 +41,7 @@ from bpy_extras.io_utils import ExportHelper
 from bl_operators.presets import AddPresetBase
 
 
-ADDON_VERSION = (1, 8, 13)
+ADDON_VERSION = (1, 8, 14)
 PACKAGE_ID = "faidlix_fbx_zip_exporter"
 ACTION_LOOP_KEY = "_faidlix_action_loop"
 REPOSITORY_URL = (
@@ -1384,6 +1384,18 @@ class FBXZIP_OT_export(Operator, ExportHelper):
     keep_fbx: BoolProperty(name="Keep FBX in ZIP", default=True)
     select_actions: BoolProperty(name="選擇要打包的 Actions", default=True)
 
+    for section in ("include", "scope", "types", "package", "materials",
+                    "transform", "mesh", "animation", "files"):
+        __annotations__[f"show_{section}"] = BoolProperty(default=True, options={'SKIP_SAVE'})
+
+    def _section(self, layout, identifier, title):
+        box = layout.box()
+        prop = f"show_{identifier}"
+        expanded = getattr(self, prop)
+        box.prop(self, prop, text=title, emboss=False,
+                 icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT', toggle=True)
+        return box.column() if expanded else None
+
     def invoke(self, context, event):
         _sync_from_native(self)
         objects = _export_objects(context, self)
@@ -1400,80 +1412,88 @@ class FBXZIP_OT_export(Operator, ExportHelper):
         remove = row.operator("export_scene.fbx_zip_preset_add", text="", icon="REMOVE")
         remove.remove_active = True
         layout.operator("export_scene.fbx_zip_sync_native", icon="FILE_REFRESH")
-        include_box = layout.box()
-        include_box.label(text="FBX: Include")
-        selected, visible, active = _include_scope_counts(context.view_layer)
-        include_box.prop(self, "use_selection", text=f"Selected Objects ({selected})")
-        include_box.prop(self, "use_visible", text=f"Visible Objects ({visible})")
-        include_box.prop(self, "use_active_collection", text=f"Active Collection ({active})")
-        for identifier, _label, _description in _OBJECT_TYPES:
-            include_box.prop(self, f"include_type_{identifier.lower()}", toggle=False)
-        box = layout.box()
-        box.label(text="Package")
-        row = box.row(align=True)
-        row.prop(self, "package_textures", text="打包貼圖")
-        options = row.row(align=True)
-        options.enabled = self.package_textures
-        options.prop(self, "package_used_textures", toggle=False)
-        options.prop(self, "package_all_textures", toggle=False)
-        options.operator(FBXZIP_OT_texture_settings.bl_idname, text="貼圖設定…")
-        box.prop(self, "keep_fbx")
-        material_box = layout.box()
-        material_box.label(text="材質球名稱（直接修改 Blender 原檔）", icon="MATERIAL")
-        if context.window_manager.fbxzip_material_items:
-            material_box.template_list(
-                FBXZIP_UL_materials.__name__, "", context.window_manager,
-                "fbxzip_material_items", context.window_manager,
-                "fbxzip_material_index", rows=6,
-            )
-            material_box.operator(
-                FBXZIP_OT_material_names_reset.bl_idname,
-                text="還原開啟輸出視窗時的名稱",
-                icon="LOOP_BACK",
-            )
-        else:
-            material_box.label(text="選取的輸出模型沒有已使用材質", icon="INFO")
-        box = layout.box()
-        box.label(text="FBX: Transform")
-        box.prop(self, "global_scale")
-        box.prop(self, "apply_unit_scale")
-        box.prop(self, "apply_scale_options")
-        box.prop(self, "axis_forward")
-        box.prop(self, "axis_up")
-        box.prop(self, "use_space_transform")
-        box.prop(self, "bake_space_transform")
-        box = layout.box()
-        box.label(text="FBX: Mesh / Armature")
-        for name in ("use_mesh_modifiers", "use_mesh_modifiers_render", "mesh_smooth_type", "colors_type", "prioritize_active_color", "use_subsurf", "use_mesh_edges", "use_tspace", "use_triangles", "use_custom_props", "add_leaf_bones", "primary_bone_axis", "secondary_bone_axis", "use_armature_deform_only", "armature_nodetype"):
-            box.prop(self, name)
-        box = layout.box()
-        box.label(text="FBX: Animation")
-        row = box.row(align=True)
-        row.prop(self, "bake_anim")
-        unity_row = row.row(align=True)
-        unity_row.enabled = self.bake_anim and self.select_actions and self.keep_fbx
-        unity_row.prop(self, "unity_settings")
-        action_box = box.column()
-        action_box.enabled = self.bake_anim
-        action_box.prop(self, "select_actions")
-        if self.select_actions:
-            action_box.template_list(FBXZIP_UL_actions.__name__, "", context.window_manager, "fbxzip_action_items", context.window_manager, "fbxzip_action_index", rows=7)
-            row = action_box.row(align=True)
-            row.operator(FBXZIP_OT_action_select.bl_idname, text="全部選取").mode = 'ALL'
-            row.operator(FBXZIP_OT_action_select.bl_idname, text="全部取消").mode = 'NONE'
-            row.operator(FBXZIP_OT_action_select.bl_idname, text="目前 Action").mode = 'CURRENT'
-        else:
-            action_box.prop(self, "bake_anim_use_nla_strips")
-            action_box.prop(self, "bake_anim_use_all_actions")
-        for name in ("bake_anim_use_all_bones", "bake_anim_force_startend_keying", "bake_anim_step", "bake_anim_simplify_factor"):
-            box.prop(self, name)
-        box = layout.box()
-        box.label(text="FBX: Files")
-        box.prop(self, "path_mode")
-        box.prop(self, "embed_textures")
-        box.prop(self, "batch_mode")
-        box.prop(self, "use_batch_own_dir")
-        box.prop(self, "use_metadata")
+        include_box = self._section(layout, "include", "FBX: Include")
+        if include_box is not None:
+            scopes = self._section(include_box, "scope", "輸出範圍")
+            if scopes is not None:
+                counts = _include_scope_counts(context.view_layer)
+                for prop, label, count in zip(
+                    ("use_selection", "use_visible", "use_active_collection"),
+                    ("Selected Objects", "Visible Objects", "Active Collection"),
+                    counts,
+                ):
+                    unit = "object" if count == 1 else "objects"
+                    scopes.prop(self, prop, text=f"{label} ({count} {unit})")
+            types = self._section(include_box, "types", "物件類型")
+            if types is not None:
+                for identifier, _label, _description in _OBJECT_TYPES:
+                    types.prop(self, f"include_type_{identifier.lower()}", toggle=False)
+        box = self._section(layout, "package", "Package")
+        if box is not None:
+            row = box.row(align=True)
+            row.prop(self, "package_textures", text="打包貼圖")
+            options = row.row(align=True)
+            options.enabled = self.package_textures
+            options.prop(self, "package_used_textures", toggle=False)
+            options.prop(self, "package_all_textures", toggle=False)
+            options.operator(FBXZIP_OT_texture_settings.bl_idname, text="貼圖設定…")
+            box.prop(self, "keep_fbx")
+        material_box = self._section(layout, "materials", "材質球名稱（直接修改 Blender 原檔）")
+        if material_box is not None:
+            if context.window_manager.fbxzip_material_items:
+                material_box.template_list(
+                    FBXZIP_UL_materials.__name__, "", context.window_manager,
+                    "fbxzip_material_items", context.window_manager,
+                    "fbxzip_material_index", rows=6,
+                )
+                material_box.operator(
+                    FBXZIP_OT_material_names_reset.bl_idname,
+                    text="還原開啟輸出視窗時的名稱",
+                    icon="LOOP_BACK",
+                )
+            else:
+                material_box.label(text="選取的輸出模型沒有已使用材質", icon="INFO")
+        box = self._section(layout, "transform", "FBX: Transform")
+        if box is not None:
+            box.prop(self, "global_scale")
+            box.prop(self, "apply_unit_scale")
+            box.prop(self, "apply_scale_options")
+            box.prop(self, "axis_forward")
+            box.prop(self, "axis_up")
+            box.prop(self, "use_space_transform")
+            box.prop(self, "bake_space_transform")
+        box = self._section(layout, "mesh", "FBX: Mesh / Armature")
+        if box is not None:
+            for name in ("use_mesh_modifiers", "use_mesh_modifiers_render", "mesh_smooth_type", "colors_type", "prioritize_active_color", "use_subsurf", "use_mesh_edges", "use_tspace", "use_triangles", "use_custom_props", "add_leaf_bones", "primary_bone_axis", "secondary_bone_axis", "use_armature_deform_only", "armature_nodetype"):
+                box.prop(self, name)
+        box = self._section(layout, "animation", "FBX: Animation")
+        if box is not None:
+            row = box.row(align=True)
+            row.prop(self, "bake_anim")
+            unity_row = row.row(align=True)
+            unity_row.enabled = self.bake_anim and self.select_actions and self.keep_fbx
+            unity_row.prop(self, "unity_settings")
+            action_box = box.column()
+            action_box.enabled = self.bake_anim
+            action_box.prop(self, "select_actions")
+            if self.select_actions:
+                action_box.template_list(FBXZIP_UL_actions.__name__, "", context.window_manager, "fbxzip_action_items", context.window_manager, "fbxzip_action_index", rows=7)
+                row = action_box.row(align=True)
+                row.operator(FBXZIP_OT_action_select.bl_idname, text="全部選取").mode = 'ALL'
+                row.operator(FBXZIP_OT_action_select.bl_idname, text="全部取消").mode = 'NONE'
+                row.operator(FBXZIP_OT_action_select.bl_idname, text="目前 Action").mode = 'CURRENT'
+            else:
+                action_box.prop(self, "bake_anim_use_nla_strips")
+                action_box.prop(self, "bake_anim_use_all_actions")
+            for name in ("bake_anim_use_all_bones", "bake_anim_force_startend_keying", "bake_anim_step", "bake_anim_simplify_factor"):
+                box.prop(self, name)
+        box = self._section(layout, "files", "FBX: Files")
+        if box is not None:
+            box.prop(self, "path_mode")
+            box.prop(self, "embed_textures")
+            box.prop(self, "batch_mode")
+            box.prop(self, "use_batch_own_dir")
+            box.prop(self, "use_metadata")
 
     def _fbx_options(self, filepath):
         names = (

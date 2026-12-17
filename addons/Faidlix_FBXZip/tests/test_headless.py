@@ -18,8 +18,8 @@ addon_module = os.environ.get('FBXZIP_ADDON_MODULE', 'Faidlix_FBXZip')
 sys.path.insert(0, addon_parent)
 addon = importlib.import_module(addon_module)
 addon.register()
-assert getattr(addon,'bl_info',{'version':addon.ADDON_VERSION})['version'] == (1, 8, 13)
-assert addon.ADDON_VERSION == (1, 8, 13)
+assert getattr(addon,'bl_info',{'version':addon.ADDON_VERSION})['version'] == (1, 8, 14)
+assert addon.ADDON_VERSION == (1, 8, 14)
 assert addon.PACKAGE_ID == 'faidlix_fbx_zip_exporter'
 assert getattr(addon,'bl_info',{'name':addon.FBXZIP_PT_panel.bl_label})['name'] == 'Faidlix_Fbx ZipExporter'
 assert addon.FBXZIP_PT_panel.bl_label == 'Faidlix_Fbx ZipExporter'
