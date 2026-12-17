@@ -4,14 +4,15 @@ Enable the extension, configure ReferenceObject/TargetObject in the 3D View
 sidebar, then run New Bake Material, Re Bake Map, or Background Bake. In UV
 Edit Mode, use U > Unwrap for ByIsland methods, or use the Material Maps menu and UV Counterparts toggle in the UV
 Editor header. Press M > To Nearest to merge selected UVs or whole islands to
-their nearest seam counterpart. Roughness Output can pack Roughness into
+their nearest seam counterpart. Expand Re Bake Map to select and preview maps.
+Roughness Output can pack Roughness into
 Diffuse or Metallic Alpha using the Roughness map resolution.
 """
 
 bl_info = {
     "name": "Faidlix_BakeMap",
     "author": "Faidlix",
-    "version": (2, 3, 35),
+    "version": (2, 3, 36),
     "blender": (5, 2, 0),
     "location": "3D Viewport > Sidebar > Faidlix",
     "description": "Bake maps from a ReferenceObject to a TargetObject",
@@ -51,7 +52,7 @@ from bpy_extras import view3d_utils
 
 
 ADDON_TAG = "Faidlix_BakeMap"
-ADDON_VERSION = (2, 3, 35)
+ADDON_VERSION = (2, 3, 36)
 PACKAGE_ID = "faidlix_bakemap"
 GITHUB_REPOSITORY_URL = (
     "https://raw.githubusercontent.com/"
@@ -1236,6 +1237,7 @@ class FaidlixMaterialMappingItem(PropertyGroup):
 
 
 class FaidlixBakeMapSettings(PropertyGroup):
+    show_rebake_maps: BoolProperty(name="Baked Maps", default=False)
     references: CollectionProperty(type=FaidlixReferenceItem)
     active_reference_index: IntProperty(default=0, min=0)
     reference_object: PointerProperty(name="ReferenceObject", type=bpy.types.Object, poll=_is_mesh)
@@ -3464,11 +3466,110 @@ def _draw_uv_merge_to_nearest(self, _context):
     self.layout.menu("FAIDLIX_MT_uv_merge_to_nearest", text="To Nearest", icon='SNAP_ON')
 
 
+def _rebake_cards(target, workflow):
+    if workflow != 'MULTI' and len(target.material_slots) != 1:
+        return
+    for index, slot in enumerate(target.material_slots):
+        material = slot.material
+        if (not material or not material.use_nodes or not material.get('faidlix_bake_material')
+                or material.get('faidlix_workflow', 'PARTIAL') != workflow):
+            continue
+        images = {name: _existing_bake_image(material, name) for name, _, _ in BAKE_PASSES}
+        roughness = images.get('Roughness')
+        carrier = None
+        if roughness and roughness.get('faidlix_intermediate_map'):
+            principled = next((node for node in material.node_tree.nodes
+                              if node.type == 'BSDF_PRINCIPLED'
+                              and any(link.from_node == node for output in material.node_tree.nodes
+                                      if output.type == 'OUTPUT_MATERIAL' and output.is_active_output
+                                      for link in output.inputs['Surface'].links)), None)
+            links = principled.inputs['Roughness'].links if principled else ()
+            if links and links[0].from_socket.name == 'Alpha':
+                carrier = next((name for name in ('Diffuse', 'Metallic')
+                                if getattr(links[0].from_node, 'image', None) == images[name]
+                                and images[name]), None)
+        for name, image in images.items():
+            if image is None or (name == 'Roughness' and carrier):
+                continue
+            yield index, name, image, roughness if name == carrier else None
+
+
+def _rebake_key(workflow, index, name):
+    return f"{workflow}:{index}:{name}"
+
+
+class FAIDLIX_OT_toggle_rebake_map(Operator):
+    bl_idname = "faidlix.toggle_rebake_map"
+    bl_label = "Toggle Re Bake Map"
+    key: StringProperty()
+
+    def execute(self, context):
+        target = _get_settings(context).target_object
+        if not target:
+            return {'CANCELLED'}
+        excluded = set(json.loads(target.get("faidlix_rebake_excluded", "[]")))
+        excluded.symmetric_difference_update({self.key})
+        target["faidlix_rebake_excluded"] = json.dumps(sorted(excluded))
+        return {'FINISHED'}
+
+
+_REBAKE_PREVIEWS = None
+
+
+def _rebake_preview(image, alpha=False):
+    key = f"{image.as_pointer()}:{alpha}"
+    if key in _REBAKE_PREVIEWS:
+        return _REBAKE_PREVIEWS[key].icon_id
+    width, height = image.size
+    if width == 0 or height == 0:
+        return 0
+    if len(_REBAKE_PREVIEWS) >= 48:
+        _REBAKE_PREVIEWS.clear()
+    size = 128
+    pixels = array('f', [0.0]) * (width * height * 4)
+    image.pixels.foreach_get(pixels)
+    preview = _REBAKE_PREVIEWS.new(key)
+    preview.image_size = (size, size)
+    colors = []
+    for y in range(size):
+        for x in range(size):
+            index = 4 * ((y * height // size) * width + x * width // size)
+            rgb = (pixels[index + 3],) * 3 if alpha else pixels[index:index + 3]
+            r, g, b = (round(max(0, min(1, channel)) * 255) for channel in rgb)
+            colors.append(r | (g << 8) | (b << 16) | -(1 << 24))
+    preview.image_pixels = colors
+    return preview.icon_id
+
+
+class FAIDLIX_OT_preview_rebake_map(Operator):
+    bl_idname = "faidlix.preview_rebake_map"
+    bl_label = "Preview Baked Map"
+    image_name: StringProperty()
+    packed: BoolProperty()
+
+    def invoke(self, context, _event):
+        return context.window_manager.invoke_popup(self, width=500 if self.packed else 285)
+
+    def execute(self, _context):
+        return {'FINISHED'}
+
+    def draw(self, _context):
+        image = bpy.data.images.get(self.image_name)
+        if not image:
+            return
+        row = self.layout.row()
+        for alpha in ((False, True) if self.packed else (False,)):
+            column = row.column()
+            column.label(text="Roughness Alpha" if alpha else ("RGB" if self.packed else image.name))
+            column.template_icon(icon_value=_rebake_preview(image, alpha), scale=10)
+
+
 class FAIDLIX_OT_bake(Operator):
     bl_idname = "faidlix.bake"
     bl_label = "BAKE"
     bl_description = "Bake selected maps from ReferenceObject to TargetObject"
     bl_options = {'REGISTER', 'UNDO'}
+    use_map_selection: BoolProperty(options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):
@@ -3506,11 +3607,29 @@ class FAIDLIX_OT_bake(Operator):
             except Exception as exc:
                 self.report({'ERROR'}, f"Could not match Target normals: {exc}")
                 return {'CANCELLED'}
-        passes = _selected_passes(settings)
+        selected_by_slot = {}
+        packed_maps = []
+        if self.use_map_selection:
+            excluded = set(json.loads(target.get("faidlix_rebake_excluded", "[]")))
+            for slot, name, image, roughness in _rebake_cards(target, settings.workflow):
+                if settings.workflow == 'MULTI' and not any(
+                        mapping.enabled and mapping.target_material_index == slot
+                        for mapping in settings.material_mappings):
+                    continue
+                if _rebake_key(settings.workflow, slot, name) in excluded:
+                    continue
+                selected_by_slot.setdefault(slot, {})[name] = image
+                if roughness:
+                    selected_by_slot[slot]['Roughness'] = roughness
+                    packed_maps.append((image, roughness))
+            names = {name for maps in selected_by_slot.values() for name in maps}
+            passes = [(name, bake_type) for name, bake_type, _ in BAKE_PASSES if name in names]
+        else:
+            passes = _selected_passes(settings)
         if not passes:
             self.report({'ERROR'}, "Select at least one Bake Map")
             return {'CANCELLED'}
-        if any(name == 'Diffuse' for name, _ in _selected_passes(settings)) and not any((settings.diffuse_color, settings.diffuse_direct, settings.diffuse_indirect)):
+        if any(name == 'Diffuse' for name, _ in passes) and not any((settings.diffuse_color, settings.diffuse_direct, settings.diffuse_indirect)):
             self.report({'ERROR'}, "Diffuse needs at least one Contribution")
             return {'CANCELLED'}
         if settings.workflow == 'ATLAS' and _uv_has_overlap(target, uv_layer):
@@ -3525,6 +3644,16 @@ class FAIDLIX_OT_bake(Operator):
         temporary_targets = []
         total_images = 0
         is_rebake = False
+        restore_links = []
+
+        def prepare_image(material, pass_name, image):
+            node = _image_node(material, image, pass_name)
+            for output in node.outputs:
+                for link in list(output.links):
+                    if self.use_map_selection:
+                        restore_links.append((material.node_tree, output, link.to_socket))
+                    material.node_tree.links.remove(link)
+
         try:
             context.scene.render.engine = 'CYCLES'
             sources, temporary_sources = _prepare_sources(context, reference_items)
@@ -3565,6 +3694,8 @@ class FAIDLIX_OT_bake(Operator):
                 )
                 images_by_material = {material: {} for _mapping, material in mapped}
                 for mapping, material, _proxy, _proxy_uv in proxy_records:
+                    if self.use_map_selection:
+                        continue
                     base_name = mapping.texture_name.strip() or f"{settings.texture_name}_{material.name}"
                     _normalize_bake_image_names(
                         material,
@@ -3573,7 +3704,12 @@ class FAIDLIX_OT_bake(Operator):
                         mapping.target_material_index,
                     )
                 for pass_name, bake_type in passes:
+                    pass_records = []
                     for mapping, material, _proxy, _proxy_uv in proxy_records:
+                        selected = selected_by_slot.get(mapping.target_material_index, {})
+                        if self.use_map_selection and pass_name not in selected:
+                            continue
+                        pass_records.append((mapping, material, _proxy, _proxy_uv))
                         width, height = _mapping_map_size(mapping, pass_name, settings)
                         base_name = mapping.texture_name.strip() or f"{settings.texture_name}_{material.name}"
                         image_name = _bake_image_name(
@@ -3582,15 +3718,12 @@ class FAIDLIX_OT_bake(Operator):
                             pass_name,
                             mapping.target_material_index,
                         )
-                        image = _resize_or_create_image(
+                        image = selected[pass_name] if self.use_map_selection else _resize_or_create_image(
                             material, pass_name, image_name, width, height
                         )
                         for node in material.node_tree.nodes:
                             node.select = False
-                        bake_node = _image_node(material, image, pass_name)
-                        for output in bake_node.outputs:
-                            for link in list(output.links):
-                                material.node_tree.links.remove(link)
+                        prepare_image(material, pass_name, image)
                         images_by_material[material][pass_name] = image
                     scalar_channel = (
                         'Metallic' if bake_type == 'FAIDLIX_METALLIC'
@@ -3601,12 +3734,13 @@ class FAIDLIX_OT_bake(Operator):
                     try:
                         if scalar_channel:
                             scalar_states = _prepare_scalar_sources(sources, scalar_channel)
-                        for _mapping, material, proxy, proxy_uv in proxy_records:
+                        for _mapping, material, proxy, proxy_uv in pass_records:
                             _select_for_bake(context, sources, proxy, proxy_uv, local_view_state)
                             bpy.ops.object.bake(
                                 **_bake_operator_kwargs(settings, proxy_uv.name, bake_type, scalar_channel)
                             )
-                            _connect_selected_results([material], settings)
+                            if not self.use_map_selection:
+                                _connect_selected_results([material], settings)
                     finally:
                         _restore_scalar_sources(scalar_states)
                 for material, images in images_by_material.items():
@@ -3626,6 +3760,8 @@ class FAIDLIX_OT_bake(Operator):
                     None,
                 )
                 is_rebake = bake_material is not None
+                if self.use_map_selection and bake_material is None:
+                    raise RuntimeError("Use New Bake Material to replace existing material slots")
                 source_material = _source_material_for_reference(reference_items[0])
                 if bake_material is None:
                     bake_material = _create_bake_material(
@@ -3644,19 +3780,17 @@ class FAIDLIX_OT_bake(Operator):
                     )
                 images = {}
                 base_name = settings.texture_name.strip() or "BakeMap"
-                _normalize_bake_image_names(bake_material, target, base_name)
+                if not self.use_map_selection:
+                    _normalize_bake_image_names(bake_material, target, base_name)
                 for pass_name, bake_type in passes:
                     width, height = _settings_map_size(settings, pass_name)
                     image_name = _bake_image_name(target, base_name, pass_name)
-                    image = _resize_or_create_image(
+                    image = selected_by_slot[0][pass_name] if self.use_map_selection else _resize_or_create_image(
                         bake_material, pass_name, image_name, width, height
                     )
                     for node in bake_material.node_tree.nodes:
                         node.select = False
-                    bake_node = _image_node(bake_material, image, pass_name)
-                    for output in bake_node.outputs:
-                        for link in list(output.links):
-                            bake_material.node_tree.links.remove(link)
+                    prepare_image(bake_material, pass_name, image)
                     scalar_channel = (
                         'Metallic' if bake_type == 'FAIDLIX_METALLIC'
                         else 'Roughness' if bake_type == 'FAIDLIX_ROUGHNESS'
@@ -3669,14 +3803,21 @@ class FAIDLIX_OT_bake(Operator):
                         _select_for_bake(context, sources, target, uv_layer, local_view_state)
                         bpy.ops.object.bake(**_bake_operator_kwargs(settings, uv_layer.name, bake_type, scalar_channel))
                         images[pass_name] = image
-                        _connect_selected_results([bake_material], settings)
+                        if not self.use_map_selection:
+                            _connect_selected_results([bake_material], settings)
                     finally:
                         _restore_scalar_sources(scalar_states)
                 total_images = len(images)
+            for image, roughness in packed_maps:
+                _pack_roughness_alpha(image, roughness)
         except Exception as exc:
             self.report({'ERROR'}, f"Bake failed: {exc}")
             return {'CANCELLED'}
         finally:
+            if _REBAKE_PREVIEWS is not None:
+                _REBAKE_PREVIEWS.clear()
+            for tree, output, socket in restore_links:
+                tree.links.new(output, socket)
             try:
                 context.scene.render.engine = old_engine
             except Exception:
@@ -4202,8 +4343,31 @@ class FAIDLIX_PT_bakemap(Panel):
                 and slot.material.get('faidlix_workflow', 'PARTIAL') == workflow
                 for slot in settings.target_object.material_slots
             )
-        button_text = "Re Bake Map" if existing else "New Bake Material"
-        row.operator("faidlix.bake", text=button_text, icon='RENDER_STILL')
+        cards = list(_rebake_cards(settings.target_object, workflow)) if existing else []
+        button_text = "Re Bake Map" if cards else "New Bake Material"
+        row.operator("faidlix.bake", text=button_text, icon='RENDER_STILL').use_map_selection = bool(cards)
+        if cards:
+            row.prop(settings, "show_rebake_maps", text="",
+                     icon='TRIA_DOWN' if settings.show_rebake_maps else 'TRIA_RIGHT', emboss=False)
+        if cards and settings.show_rebake_maps:
+            excluded = set(json.loads(settings.target_object.get("faidlix_rebake_excluded", "[]")))
+            grid = layout.grid_flow(columns=2, align=True)
+            for slot, name, image, roughness in cards:
+                card = grid.box()
+                key = _rebake_key(workflow, slot, name)
+                header = card.row(align=True)
+                header.operator("faidlix.toggle_rebake_map", text="",
+                                icon='CHECKBOX_DEHLT' if key in excluded else 'CHECKBOX_HLT',
+                                emboss=False).key = key
+                header.label(text=f"{slot + 1} · {name}" if workflow == 'MULTI' else name)
+                card.template_icon(icon_value=_rebake_preview(image), scale=4)
+                footer = card.row()
+                footer.alignment = 'RIGHT'
+                preview = footer.operator("faidlix.preview_rebake_map", text="2" if roughness else "",
+                                          icon='VIEWZOOM')
+                preview.image_name = image.name
+                preview.packed = bool(roughness)
+            layout.operator("faidlix.bake", text="Bake Enabled Maps").use_map_selection = False
 
         background = layout.box()
         background.label(text="Background Bake", icon='CONSOLE')
@@ -4236,6 +4400,8 @@ class FAIDLIX_PT_bakemap(Panel):
 
 
 classes = (
+    FAIDLIX_OT_preview_rebake_map,
+    FAIDLIX_OT_toggle_rebake_map,
     FAIDLIX_OT_uv_unwrap_by_island,
     FaidlixReferenceItem,
     FaidlixMapOutputItem,
@@ -4268,6 +4434,9 @@ classes = (
 
 
 def register():
+    global _REBAKE_PREVIEWS
+    import bpy.utils.previews
+    _REBAKE_PREVIEWS = bpy.utils.previews.new()
     global _UV_COUNTERPART_DRAW_HANDLE
     global _UV_UNWRAP_ORIGINAL_DRAW
     for cls in classes:
@@ -4304,6 +4473,11 @@ def register():
 
 
 def unregister():
+    global _REBAKE_PREVIEWS
+    import bpy.utils.previews
+    if _REBAKE_PREVIEWS is not None:
+        bpy.utils.previews.remove(_REBAKE_PREVIEWS)
+        _REBAKE_PREVIEWS = None
     global _UV_COUNTERPART_DRAW_HANDLE
     global _UV_UNWRAP_ORIGINAL_DRAW
     bpy.msgbus.clear_by_owner(_UV_MATERIAL_MAP_MSGBUS_OWNER)

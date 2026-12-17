@@ -65,4 +65,17 @@ assert bpy.ops.faidlix.bake() == {'FINISHED'}
 link = addon["_principled_node"](target.data.materials[0]).inputs['Roughness'].links[0]
 assert link.from_socket.name == 'Alpha'
 assert link.from_node.image == addon["_existing_bake_image"](target.data.materials[0], 'Metallic')
+cards = list(addon["_rebake_cards"](target, 'PARTIAL'))
+assert [(name, bool(alpha)) for _, name, _, alpha in cards] == [('Diffuse', False), ('Metallic', True)]
+packed_image = link.from_node.image
+addon["_rebake_preview"](diffuse)
+addon["_rebake_preview"](packed_image, alpha=True)
+before = list(diffuse.pixels)
+assert bpy.ops.faidlix.toggle_rebake_map(key="PARTIAL:0:Diffuse") == {'FINISHED'}
+bsdf.inputs["Base Color"].default_value = (0.1, 0.5, 0.1, 1)
+bsdf.inputs["Roughness"].default_value = 0.25
+assert bpy.ops.faidlix.bake(use_map_selection=True) == {'FINISHED'}
+assert list(diffuse.pixels) == before
+assert principled.inputs["Base Color"].links[0].from_node.image == diffuse
+assert any(abs(value - 0.25) < 0.03 for value in list(packed_image.pixels)[3::4])
 print("DIFFUSE_ALPHA_BAKE_REBAKE_SWITCH_PASS")

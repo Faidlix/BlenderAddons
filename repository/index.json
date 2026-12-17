@@ -39,7 +39,7 @@
       "id": "faidlix_bakemap",
       "name": "Faidlix BakeMap",
       "tagline": "Bake material information from a reference mesh to a target mesh",
-      "version": "2.3.35",
+      "version": "2.3.36",
       "type": "add-on",
       "maintainer": "Faidlix",
       "license": [
@@ -50,9 +50,9 @@
       "permissions": {
         "network": "Check and install Faidlix BakeMap updates from GitHub"
       },
-      "archive_url": "./faidlix_bakemap-2.3.35.zip",
-      "archive_size": 47786,
-      "archive_hash": "sha256:b58054fe2a8adef35ffc15f44205e3ddf9ac7cc7e3fb7ef319d746963530c621"
+      "archive_url": "./faidlix_bakemap-2.3.36.zip",
+      "archive_size": 49815,
+      "archive_hash": "sha256:de62cca1ba0f6c4b54b39cc2848ad2fe0e0406c924d0dbf8ce9c66a236d385f4"
     },
     {
       "schema_version": "1.0.0",
