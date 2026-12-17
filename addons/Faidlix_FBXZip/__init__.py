@@ -2,14 +2,14 @@
 
 Use the Faidlix sidebar button to open the export dialog; configure FBX, Action,
 Unity loop, material, and texture options there before exporting. FBX: Include
-shows scope counts and provides checkboxes for object types. Save a new
-.blend once before export so included textures can be packed into that file.
+shows scope counts and provides checkboxes for object types. Texture export
+packs included images and saves the .blend before producing the ZIP.
 """
 
 bl_info = {
     "name": "Faidlix_Fbx ZipExporter",
     "author": "Faidlix",
-    "version": (1, 8, 12),
+    "version": (1, 8, 13),
     "blender": (5, 2, 0),
     "location": "View3D > Sidebar > Faidlix",
     "description": "Export FBX with adjustable Blender FBX options and package used textures into a ZIP.",
@@ -41,7 +41,7 @@ from bpy_extras.io_utils import ExportHelper
 from bl_operators.presets import AddPresetBase
 
 
-ADDON_VERSION = (1, 8, 12)
+ADDON_VERSION = (1, 8, 13)
 PACKAGE_ID = "faidlix_fbx_zip_exporter"
 ACTION_LOOP_KEY = "_faidlix_action_loop"
 REPOSITORY_URL = (
@@ -522,6 +522,21 @@ def _write_packed_image(image, destination):
     finally:
         if copied:
             bpy.data.images.remove(copied)
+
+
+def _save_blend_with_packed_textures(output_zip):
+    if bpy.data.filepath:
+        result = bpy.ops.wm.save_mainfile(filepath=bpy.data.filepath)
+    else:
+        stem = os.path.splitext(output_zip)[0]
+        blend_path = stem + ".blend"
+        number = 1
+        while os.path.lexists(blend_path):
+            blend_path = f"{stem}_{number:03d}.blend"
+            number += 1
+        result = bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+    if result != {'FINISHED'}:
+        raise RuntimeError("無法儲存 .blend，已取消 ZIP 匯出")
 
 
 _ACTION_LOOP_UPDATE = False
@@ -1503,9 +1518,6 @@ class FBXZIP_OT_export(Operator, ExportHelper):
                 self.report({"WARNING"}, "請在貼圖設定中選擇同名貼圖後再輸出")
                 return {"CANCELLED"}
             texture_items = [item for item in context.window_manager.fbxzip_texture_items if item.include]
-            if texture_items and not bpy.data.filepath:
-                self.report({"ERROR"}, "請先儲存 .blend，再匯出並封裝貼圖")
-                return {"CANCELLED"}
         output_zip = os.path.abspath(self.filepath)
         os.makedirs(os.path.dirname(output_zip), exist_ok=True)
         # Keep Blender's native FBX exporter defaults in sync with the settings
@@ -1561,8 +1573,7 @@ class FBXZIP_OT_export(Operator, ExportHelper):
                                     raise RuntimeError(f"無法封裝貼圖：{image.name}（{exc}）") from exc
                             if not image.packed_file:
                                 raise RuntimeError(f"無法封裝貼圖：{image.name}")
-                        if bpy.ops.wm.save_mainfile(filepath=bpy.data.filepath) != {'FINISHED'}:
-                            raise RuntimeError("無法儲存 .blend，已取消 ZIP 匯出")
+                        _save_blend_with_packed_textures(output_zip)
                     for image, destination in textures_to_save:
                         staged = bpy.data.images.load(destination, check_existing=False)
                         staged.colorspace_settings.name = image.colorspace_settings.name

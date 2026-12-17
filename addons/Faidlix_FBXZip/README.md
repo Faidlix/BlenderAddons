@@ -28,7 +28,7 @@ Packed and generated images are written before exporting FBX. Temporary file-bac
 
 - `Embed Textures` is passed through to Blender's FBX exporter.
 - `打包貼圖` controls packaging. The `只收集有用到的` and `收集全部貼圖` checkboxes switch between connected textures and all image nodes in exported-object materials. Exactly one is selected.
-- Save a new `.blend` once before exporting textures. The exporter packs the included images into the current `.blend` and saves it before building the ZIP. Images excluded in texture settings are skipped.
+- When exporting included textures, the exporter packs them into the current project and saves it before building the ZIP. A new project is saved alongside the ZIP with the same base name, adding a numeric suffix if necessary. Images excluded in texture settings are skipped.
 - `貼圖設定…` supports per-image inclusion, ZIP filename editing, reset, and side-by-side duplicate-name resolution.
 - The Action list is rebuilt when export starts. Checked Actions become separate FBX AnimStacks whose Unity clip names exactly match the editable Action export names, without an `Armature|` prefix.
 - **帶入 Unity 設定** defaults to enabled and is saved in FBX presets. Disable it to export without any Unity-specific file.
