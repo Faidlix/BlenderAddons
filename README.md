@@ -12,9 +12,9 @@ Blender Repository URL：
 
 - [Blander Peferance 1.1.0](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/blander_peferance-1.1.0.zip)：保留使用者介面預設值，並快速切換繁體中文／原語系。
 - [Faidlix Texture Marge 1.5.8](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/blander_texture_marge-1.5.8.zip)：貼圖通道合併與材質串接。
-- [Faidlix BakeMap 2.3.34](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_bakemap-2.3.34.zip)：材質資訊烘焙。
+- [Faidlix BakeMap 2.3.35](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_bakemap-2.3.35.zip)：材質資訊烘焙。
 - [Faidlix Bone Remap 0.6.22](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_bone_remap-0.6.22.zip)：批次骨架動畫重定向。
-- [Faidlix_Fbx ZipExporter 1.8.11](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_fbx_zip_exporter-1.8.11.zip)：匯出 FBX ZIP 前先將選定貼圖封裝並儲存至 .blend，貼圖收集模式以兩個互斥勾選框切換。
+- [Faidlix_Fbx ZipExporter 1.8.12](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_fbx_zip_exporter-1.8.12.zip)：FBX Include 顯示範圍內的物件數量，並支援以勾選框複選輸出類型。
 - [Faidlix Manager 1.1.7](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_manager-1.1.7.zip)：選配的共通功能與固定於側邊欄頂端的「全部更新」控制列。
 - [Faidlix_Outliner 0.2.17](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_outliner-0.2.17.zip)：階層選取與批次顯示控制。
 - [Faidlix Live Paint 0.1.1](https://raw.githubusercontent.com/Faidlix/BlenderAddons/main/repository/faidlix_live_paint-0.1.1.zip) 支援獨立 UV4 繪色、Remesh 修改器預覽、改面重投影、浮雕筆刷與指定 UV 烘焙。測試版尚未達穩定 60 FPS。

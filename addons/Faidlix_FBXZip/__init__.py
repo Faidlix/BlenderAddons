@@ -1,14 +1,15 @@
 """Export selected Blender objects, Actions, and used textures as an FBX ZIP.
 
 Use the Faidlix sidebar button to open the export dialog; configure FBX, Action,
-Unity loop, material, and texture options there before exporting. Save a new
+Unity loop, material, and texture options there before exporting. FBX: Include
+shows scope counts and provides checkboxes for object types. Save a new
 .blend once before export so included textures can be packed into that file.
 """
 
 bl_info = {
     "name": "Faidlix_Fbx ZipExporter",
     "author": "Faidlix",
-    "version": (1, 8, 11),
+    "version": (1, 8, 12),
     "blender": (5, 2, 0),
     "location": "View3D > Sidebar > Faidlix",
     "description": "Export FBX with adjustable Blender FBX options and package used textures into a ZIP.",
@@ -40,7 +41,7 @@ from bpy_extras.io_utils import ExportHelper
 from bl_operators.presets import AddPresetBase
 
 
-ADDON_VERSION = (1, 8, 11)
+ADDON_VERSION = (1, 8, 12)
 PACKAGE_ID = "faidlix_fbx_zip_exporter"
 ACTION_LOOP_KEY = "_faidlix_action_loop"
 REPOSITORY_URL = (
@@ -253,6 +254,42 @@ def _used_image_nodes(objects):
                 for input_socket in node.inputs:
                     socket_walk(input_socket)
     return result
+
+
+_OBJECT_TYPES = (
+    ("EMPTY", "Empty", ""),
+    ("CAMERA", "Camera", ""),
+    ("LIGHT", "Light", ""),
+    ("ARMATURE", "Armature", ""),
+    ("MESH", "Mesh", ""),
+    ("OTHER", "Other", ""),
+)
+
+
+def _object_type_checkbox(identifier, label):
+    def set_enabled(operator, enabled):
+        types = operator.object_types
+        if enabled:
+            types.add(identifier)
+        else:
+            types.discard(identifier)
+        operator.object_types = types
+
+    return BoolProperty(
+        name=label,
+        get=lambda operator: identifier in operator.object_types,
+        set=set_enabled,
+        options={'SKIP_SAVE'},
+    )
+
+
+def _include_scope_counts(view_layer):
+    selected = visible = 0
+    for obj in view_layer.objects:
+        selected += obj.select_get(view_layer=view_layer)
+        visible += obj.visible_get(view_layer=view_layer)
+    active = view_layer.active_layer_collection
+    return selected, visible, len(active.collection.all_objects) if active else 0
 
 
 def _export_objects(context, operator):
@@ -1258,16 +1295,11 @@ class FBXZIP_OT_export(Operator, ExportHelper):
     object_types: EnumProperty(
         name="Object Types",
         options={"ENUM_FLAG"},
-        items=[
-            ("EMPTY", "Empty", ""),
-            ("CAMERA", "Camera", ""),
-            ("LIGHT", "Light", ""),
-            ("ARMATURE", "Armature", ""),
-            ("MESH", "Mesh", ""),
-            ("OTHER", "Other", ""),
-        ],
+        items=_OBJECT_TYPES,
         default={"ARMATURE", "MESH", "OTHER"},
     )
+    for identifier, label, _description in _OBJECT_TYPES:
+        __annotations__[f"include_type_{identifier.lower()}"] = _object_type_checkbox(identifier, label)
     global_scale: FloatProperty(name="Scale", default=1.0, min=0.001, max=1000.0)
     apply_unit_scale: BoolProperty(name="Apply Unit", default=False)
     apply_scale_options: EnumProperty(
@@ -1353,6 +1385,14 @@ class FBXZIP_OT_export(Operator, ExportHelper):
         remove = row.operator("export_scene.fbx_zip_preset_add", text="", icon="REMOVE")
         remove.remove_active = True
         layout.operator("export_scene.fbx_zip_sync_native", icon="FILE_REFRESH")
+        include_box = layout.box()
+        include_box.label(text="FBX: Include")
+        selected, visible, active = _include_scope_counts(context.view_layer)
+        include_box.prop(self, "use_selection", text=f"Selected Objects ({selected})")
+        include_box.prop(self, "use_visible", text=f"Visible Objects ({visible})")
+        include_box.prop(self, "use_active_collection", text=f"Active Collection ({active})")
+        for identifier, _label, _description in _OBJECT_TYPES:
+            include_box.prop(self, f"include_type_{identifier.lower()}", toggle=False)
         box = layout.box()
         box.label(text="Package")
         row = box.row(align=True)
@@ -1379,11 +1419,7 @@ class FBXZIP_OT_export(Operator, ExportHelper):
         else:
             material_box.label(text="選取的輸出模型沒有已使用材質", icon="INFO")
         box = layout.box()
-        box.label(text="FBX: Include / Transform")
-        box.prop(self, "use_selection")
-        box.prop(self, "use_visible")
-        box.prop(self, "use_active_collection")
-        box.prop(self, "object_types")
+        box.label(text="FBX: Transform")
         box.prop(self, "global_scale")
         box.prop(self, "apply_unit_scale")
         box.prop(self, "apply_scale_options")

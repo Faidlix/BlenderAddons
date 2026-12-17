@@ -18,8 +18,8 @@ addon_module = os.environ.get('FBXZIP_ADDON_MODULE', 'Faidlix_FBXZip')
 sys.path.insert(0, addon_parent)
 addon = importlib.import_module(addon_module)
 addon.register()
-assert getattr(addon,'bl_info',{'version':addon.ADDON_VERSION})['version'] == (1, 8, 11)
-assert addon.ADDON_VERSION == (1, 8, 11)
+assert getattr(addon,'bl_info',{'version':addon.ADDON_VERSION})['version'] == (1, 8, 12)
+assert addon.ADDON_VERSION == (1, 8, 12)
 assert addon.PACKAGE_ID == 'faidlix_fbx_zip_exporter'
 assert getattr(addon,'bl_info',{'name':addon.FBXZIP_PT_panel.bl_label})['name'] == 'Faidlix_Fbx ZipExporter'
 assert addon.FBXZIP_PT_panel.bl_label == 'Faidlix_Fbx ZipExporter'
@@ -130,6 +130,18 @@ with tempfile.TemporaryDirectory(prefix='fbxzip_smoke_') as folder:
     package = Path(folder)/'smoke.zip'
     result = bpy.ops.export_scene.fbx_zip(filepath=str(package), use_selection=True, bake_anim=False)
     assert result == {'FINISHED'}, result
+    options = bpy.context.window_manager.operator_properties_last('export_scene.fbx_zip')
+    options.object_types = {'MESH'}
+    options.include_type_armature = True
+    assert options.include_type_mesh and options.include_type_armature
+    assert options.object_types == {'MESH', 'ARMATURE'}
+    options.include_type_mesh = False
+    assert options.object_types == {'ARMATURE'}
+    view_layer = bpy.context.view_layer
+    assert addon._include_scope_counts(view_layer) == (
+        len(bpy.context.selected_objects), len(bpy.context.visible_objects),
+        len(view_layer.active_layer_collection.collection.all_objects),
+    )
     with zipfile.ZipFile(package) as archive:
         assert archive.testzip() is None
         assert set(archive.namelist()) == {'smoke.fbx', 'UsedGenerated.png'}, archive.namelist()
