@@ -4,7 +4,8 @@ Enable the extension, configure ReferenceObject/TargetObject in the 3D View
 sidebar, then run New Bake Material, Re Bake Map, or Background Bake. In UV
 Edit Mode, use U > Unwrap for ByIsland methods, or use the Material Maps menu and UV Counterparts toggle in the UV
 Editor header. Press M > To Nearest to merge selected UVs or whole islands to
-their nearest seam counterpart. Expand Re Bake Map to select and preview maps.
+their nearest seam counterpart. Open the Re Bake Map list and hover over a
+map thumbnail to see the larger preview.
 Roughness Output can pack Roughness into
 Diffuse or Metallic Alpha using the Roughness map resolution.
 """
@@ -12,7 +13,7 @@ Diffuse or Metallic Alpha using the Roughness map resolution.
 bl_info = {
     "name": "Faidlix_BakeMap",
     "author": "Faidlix",
-    "version": (2, 3, 36),
+    "version": (2, 3, 37),
     "blender": (5, 2, 0),
     "location": "3D Viewport > Sidebar > Faidlix",
     "description": "Bake maps from a ReferenceObject to a TargetObject",
@@ -52,7 +53,7 @@ from bpy_extras import view3d_utils
 
 
 ADDON_TAG = "Faidlix_BakeMap"
-ADDON_VERSION = (2, 3, 36)
+ADDON_VERSION = (2, 3, 37)
 PACKAGE_ID = "faidlix_bakemap"
 GITHUB_REPOSITORY_URL = (
     "https://raw.githubusercontent.com/"
@@ -1237,7 +1238,6 @@ class FaidlixMaterialMappingItem(PropertyGroup):
 
 
 class FaidlixBakeMapSettings(PropertyGroup):
-    show_rebake_maps: BoolProperty(name="Baked Maps", default=False)
     references: CollectionProperty(type=FaidlixReferenceItem)
     active_reference_index: IntProperty(default=0, min=0)
     reference_object: PointerProperty(name="ReferenceObject", type=bpy.types.Object, poll=_is_mesh)
@@ -3538,30 +3538,55 @@ def _rebake_preview(image, alpha=False):
             r, g, b = (round(max(0, min(1, channel)) * 255) for channel in rgb)
             colors.append(r | (g << 8) | (b << 16) | -(1 << 24))
     preview.image_pixels = colors
+    preview.icon_size = (32, 32)
+    preview.icon_pixels = [colors[y * 4 * size + x * 4] for y in range(32) for x in range(32)]
     return preview.icon_id
 
 
-class FAIDLIX_OT_preview_rebake_map(Operator):
-    bl_idname = "faidlix.preview_rebake_map"
-    bl_label = "Preview Baked Map"
-    image_name: StringProperty()
-    packed: BoolProperty()
+class FAIDLIX_MT_preview_rebake_map(Menu):
+    bl_idname = "FAIDLIX_MT_preview_rebake_map"
+    bl_label = "Baked Map Preview"
 
-    def invoke(self, context, _event):
-        return context.window_manager.invoke_popup(self, width=500 if self.packed else 285)
-
-    def execute(self, _context):
-        return {'FINISHED'}
-
-    def draw(self, _context):
-        image = bpy.data.images.get(self.image_name)
+    def draw(self, context):
+        image = getattr(context, "faidlix_preview_image", None)
         if not image:
             return
+        packed = getattr(context, "faidlix_preview_roughness", None) is not None
         row = self.layout.row()
-        for alpha in ((False, True) if self.packed else (False,)):
+        for alpha in ((False, True) if packed else (False,)):
             column = row.column()
-            column.label(text="Roughness Alpha" if alpha else ("RGB" if self.packed else image.name))
+            column.label(text="Roughness Alpha" if alpha else ("RGB" if packed else image.name))
             column.template_icon(icon_value=_rebake_preview(image, alpha), scale=10)
+
+
+class FAIDLIX_MT_rebake_maps(Menu):
+    bl_idname = "FAIDLIX_MT_rebake_maps"
+    bl_label = "Baked Maps"
+
+    def draw(self, context):
+        settings = _get_settings(context)
+        target = settings.target_object
+        if not target:
+            return
+        workflow = settings.workflow
+        excluded = set(json.loads(target.get("faidlix_rebake_excluded", "[]")))
+        for slot, name, image, roughness in _rebake_cards(target, workflow):
+            row = self.layout.row(align=True)
+            row.scale_y = 1.35
+            key = _rebake_key(workflow, slot, name)
+            row.operator("faidlix.toggle_rebake_map", text="",
+                         icon='CHECKBOX_DEHLT' if key in excluded else 'CHECKBOX_HLT').key = key
+            preview = row.row(align=True)
+            preview.context_pointer_set("faidlix_preview_image", image)
+            if roughness:
+                preview.context_pointer_set("faidlix_preview_roughness", roughness)
+            label = f"{slot + 1} · {name}" if workflow == 'MULTI' else name
+            preview.menu("FAIDLIX_MT_preview_rebake_map", text=label,
+                         icon_value=_rebake_preview(image))
+            if roughness:
+                row.label(text="2")
+        self.layout.separator()
+        self.layout.operator("faidlix.bake", text="Bake Enabled Maps").use_map_selection = False
 
 
 class FAIDLIX_OT_bake(Operator):
@@ -4347,27 +4372,7 @@ class FAIDLIX_PT_bakemap(Panel):
         button_text = "Re Bake Map" if cards else "New Bake Material"
         row.operator("faidlix.bake", text=button_text, icon='RENDER_STILL').use_map_selection = bool(cards)
         if cards:
-            row.prop(settings, "show_rebake_maps", text="",
-                     icon='TRIA_DOWN' if settings.show_rebake_maps else 'TRIA_RIGHT', emboss=False)
-        if cards and settings.show_rebake_maps:
-            excluded = set(json.loads(settings.target_object.get("faidlix_rebake_excluded", "[]")))
-            grid = layout.grid_flow(columns=2, align=True)
-            for slot, name, image, roughness in cards:
-                card = grid.box()
-                key = _rebake_key(workflow, slot, name)
-                header = card.row(align=True)
-                header.operator("faidlix.toggle_rebake_map", text="",
-                                icon='CHECKBOX_DEHLT' if key in excluded else 'CHECKBOX_HLT',
-                                emboss=False).key = key
-                header.label(text=f"{slot + 1} · {name}" if workflow == 'MULTI' else name)
-                card.template_icon(icon_value=_rebake_preview(image), scale=4)
-                footer = card.row()
-                footer.alignment = 'RIGHT'
-                preview = footer.operator("faidlix.preview_rebake_map", text="2" if roughness else "",
-                                          icon='VIEWZOOM')
-                preview.image_name = image.name
-                preview.packed = bool(roughness)
-            layout.operator("faidlix.bake", text="Bake Enabled Maps").use_map_selection = False
+            row.menu("FAIDLIX_MT_rebake_maps", text="", icon='TRIA_DOWN')
 
         background = layout.box()
         background.label(text="Background Bake", icon='CONSOLE')
@@ -4400,7 +4405,8 @@ class FAIDLIX_PT_bakemap(Panel):
 
 
 classes = (
-    FAIDLIX_OT_preview_rebake_map,
+    FAIDLIX_MT_preview_rebake_map,
+    FAIDLIX_MT_rebake_maps,
     FAIDLIX_OT_toggle_rebake_map,
     FAIDLIX_OT_uv_unwrap_by_island,
     FaidlixReferenceItem,
