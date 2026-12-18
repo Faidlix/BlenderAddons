@@ -1,4 +1,4 @@
-# Faidlix_BakeMap 2.3.37
+# Faidlix_BakeMap 2.3.38
 
 Roughness Output includes Diffuse Alpha. Packed outputs use the Roughness
 resolution and automatically bake the host map. Diffuse RGB connects to Base

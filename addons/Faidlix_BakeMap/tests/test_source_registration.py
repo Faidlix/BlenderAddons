@@ -15,7 +15,7 @@ spec = importlib.util.spec_from_file_location("faidlix_bakemap_source_test", sou
 addon = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(addon)
 
-assert addon.ADDON_VERSION == (2, 3, 37)
+assert addon.ADDON_VERSION == (2, 3, 38)
 assert 'UV' in bpy.types.SpaceImageEditor.bl_rna.properties['mode'].enum_items.keys()
 assert hasattr(addon.FAIDLIX_PT_bakemap, "draw_header_preset")
 assert addon._version_tuple("2.3") == (2, 3, 0)
@@ -28,6 +28,8 @@ assert hasattr(bpy.ops.wm, "context_set_enum")
 addon.register()
 try:
     assert hasattr(bpy.types.Scene, "faidlix_bakemap")
+    assert hasattr(bpy.types, "FAIDLIX_OT_toggle_rebake_gallery")
+    assert hasattr(bpy.types, "FAIDLIX_OT_hover_rebake_image")
     assert hasattr(bpy.types, "FAIDLIX_OT_online_update")
     assert hasattr(bpy.types, "FAIDLIX_OT_uv_material_map_select")
     assert hasattr(bpy.types, "FAIDLIX_MT_uv_material_maps")

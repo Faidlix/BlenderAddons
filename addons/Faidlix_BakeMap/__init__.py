@@ -4,7 +4,7 @@ Enable the extension, configure ReferenceObject/TargetObject in the 3D View
 sidebar, then run New Bake Material, Re Bake Map, or Background Bake. In UV
 Edit Mode, use U > Unwrap for ByIsland methods, or use the Material Maps menu and UV Counterparts toggle in the UV
 Editor header. Press M > To Nearest to merge selected UVs or whole islands to
-their nearest seam counterpart. Open the Re Bake Map list and hover over a
+their nearest seam counterpart. Expand the arrow before Re Bake Map and hover over a
 map thumbnail to see the larger preview.
 Roughness Output can pack Roughness into
 Diffuse or Metallic Alpha using the Roughness map resolution.
@@ -13,7 +13,7 @@ Diffuse or Metallic Alpha using the Roughness map resolution.
 bl_info = {
     "name": "Faidlix_BakeMap",
     "author": "Faidlix",
-    "version": (2, 3, 37),
+    "version": (2, 3, 38),
     "blender": (5, 2, 0),
     "location": "3D Viewport > Sidebar > Faidlix",
     "description": "Bake maps from a ReferenceObject to a TargetObject",
@@ -53,7 +53,7 @@ from bpy_extras import view3d_utils
 
 
 ADDON_TAG = "Faidlix_BakeMap"
-ADDON_VERSION = (2, 3, 37)
+ADDON_VERSION = (2, 3, 38)
 PACKAGE_ID = "faidlix_bakemap"
 GITHUB_REPOSITORY_URL = (
     "https://raw.githubusercontent.com/"
@@ -3543,50 +3543,212 @@ def _rebake_preview(image, alpha=False):
     return preview.icon_id
 
 
-class FAIDLIX_MT_preview_rebake_map(Menu):
-    bl_idname = "FAIDLIX_MT_preview_rebake_map"
+# The gallery is inline. Blender's operator description callback identifies the
+# hovered thumbnail; the overlay draws outside the sidebar and never captures input.
+_REBAKE_GALLERIES = {}
+_REBAKE_HOVER_HANDLE = None
+
+
+def _rebake_gallery(context):
+    area = context.area
+    if area and area.type == 'VIEW_3D':
+        return _REBAKE_GALLERIES.get(area.as_pointer())
+    return None
+
+
+@persistent
+def _clear_rebake_galleries(_unused=None):
+    _REBAKE_GALLERIES.clear()
+
+
+class FAIDLIX_OT_toggle_rebake_gallery(Operator):
+    bl_idname = "faidlix.toggle_rebake_gallery"
+    bl_label = "Expand Baked Maps"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        key = context.area.as_pointer()
+        if key in _REBAKE_GALLERIES:
+            del _REBAKE_GALLERIES[key]
+        else:
+            _REBAKE_GALLERIES[key] = {"preview": None, "textures": None, "mouse": (0, 0)}
+        context.area.tag_redraw()
+        return {'FINISHED'}
+
+
+def _open_rebake_hover(window_key, area_key, gallery, preview):
+    if _REBAKE_GALLERIES.get(area_key) is not gallery:
+        return None
+    window = next((w for w in bpy.context.window_manager.windows
+                   if w.as_pointer() == window_key), None)
+    if not window:
+        return None
+    area = next((a for a in window.screen.areas
+                 if a.as_pointer() == area_key and a.type == 'VIEW_3D'), None)
+    if not area:
+        return None
+    sidebar = next((r for r in area.regions if r.type == 'UI'), None)
+    if sidebar:
+        with bpy.context.temp_override(window=window, area=area, region=sidebar):
+            bpy.ops.faidlix.show_rebake_hover('INVOKE_DEFAULT',
+                                            image_name=preview[0], packed=preview[1])
+    return None
+
+
+class FAIDLIX_OT_hover_rebake_image(Operator):
+    bl_idname = "faidlix.hover_rebake_image"
     bl_label = "Baked Map Preview"
+    bl_description = "Preview the baked texture"
+    bl_options = {'INTERNAL'}
+    image_name: StringProperty(options={'SKIP_SAVE'})
+    packed: BoolProperty(options={'SKIP_SAVE'})
 
-    def draw(self, context):
-        image = getattr(context, "faidlix_preview_image", None)
-        if not image:
-            return
-        packed = getattr(context, "faidlix_preview_roughness", None) is not None
-        row = self.layout.row()
-        for alpha in ((False, True) if packed else (False,)):
-            column = row.column()
-            column.label(text="Roughness Alpha" if alpha else ("RGB" if packed else image.name))
-            column.template_icon(icon_value=_rebake_preview(image, alpha), scale=10)
+    @classmethod
+    def description(cls, context, properties):
+        gallery = _rebake_gallery(context)
+        if gallery and context.window and context.region and context.region.type == 'UI':
+            preview = (properties.image_name, properties.packed)
+            if gallery["preview"] != preview:
+                window_key = context.window.as_pointer()
+                area_key = context.area.as_pointer()
+                bpy.app.timers.register(
+                    lambda: _open_rebake_hover(window_key, area_key, gallery, preview),
+                    first_interval=0.0)
+        return ""
+
+    def execute(self, context):
+        return {'CANCELLED'}
 
 
-class FAIDLIX_MT_rebake_maps(Menu):
-    bl_idname = "FAIDLIX_MT_rebake_maps"
-    bl_label = "Baked Maps"
+class FAIDLIX_OT_show_rebake_hover(Operator):
+    bl_idname = "faidlix.show_rebake_hover"
+    bl_label = "Show Baked Map Preview"
+    bl_options = {'INTERNAL'}
+    image_name: StringProperty(options={'SKIP_SAVE'})
+    packed: BoolProperty(options={'SKIP_SAVE'})
 
-    def draw(self, context):
-        settings = _get_settings(context)
-        target = settings.target_object
-        if not target:
-            return
-        workflow = settings.workflow
-        excluded = set(json.loads(target.get("faidlix_rebake_excluded", "[]")))
-        for slot, name, image, roughness in _rebake_cards(target, workflow):
-            row = self.layout.row(align=True)
-            row.scale_y = 1.35
-            key = _rebake_key(workflow, slot, name)
-            row.operator("faidlix.toggle_rebake_map", text="",
-                         icon='CHECKBOX_DEHLT' if key in excluded else 'CHECKBOX_HLT').key = key
-            preview = row.row(align=True)
-            preview.context_pointer_set("faidlix_preview_image", image)
-            if roughness:
-                preview.context_pointer_set("faidlix_preview_roughness", roughness)
-            label = f"{slot + 1} · {name}" if workflow == 'MULTI' else name
-            preview.menu("FAIDLIX_MT_preview_rebake_map", text=label,
-                         icon_value=_rebake_preview(image))
-            if roughness:
-                row.label(text="2")
-        self.layout.separator()
-        self.layout.operator("faidlix.bake", text="Bake Enabled Maps").use_map_selection = False
+    def invoke(self, context, event):
+        gallery = _rebake_gallery(context)
+        sidebar = context.region
+        mouse = (event.mouse_x, event.mouse_y)
+        if not gallery or not (sidebar.x <= mouse[0] < sidebar.x + sidebar.width
+                               and sidebar.y <= mouse[1] < sidebar.y + sidebar.height):
+            return {'CANCELLED'}
+        self.area_key = context.area.as_pointer()
+        self.gallery = gallery
+        gallery["mouse"] = mouse
+        gallery["preview"] = (self.image_name, self.packed)
+        gallery["textures"] = None
+        context.window_manager.modal_handler_add(self)
+        context.area.tag_redraw()
+        return {'RUNNING_MODAL'}
+
+    def modal(self, context, event):
+        if _REBAKE_GALLERIES.get(self.area_key) is not self.gallery:
+            return {'FINISHED', 'PASS_THROUGH'}
+        if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
+            if (event.mouse_x, event.mouse_y) == self.gallery["mouse"]:
+                return {'RUNNING_MODAL', 'PASS_THROUGH'}
+        elif event.type != 'WINDOW_DEACTIVATE' and event.value != 'PRESS':
+            return {'RUNNING_MODAL', 'PASS_THROUGH'}
+        self.cancel(context)
+        return {'FINISHED', 'PASS_THROUGH'}
+
+    def cancel(self, context):
+        if _REBAKE_GALLERIES.get(self.area_key) is self.gallery:
+            self.gallery["preview"] = None
+            self.gallery["textures"] = None
+            if context.area:
+                context.area.tag_redraw()
+
+
+def _rebake_gpu_texture(image, alpha):
+    import gpu
+    _rebake_preview(image, alpha)
+    preview = _REBAKE_PREVIEWS.get(f"{image.as_pointer()}:{alpha}")
+    if not preview:
+        return None
+    pixels = array('f', (float((color >> shift) & 255) / 255.0
+                         for color in preview.image_pixels for shift in (0, 8, 16, 24)))
+    buffer = gpu.types.Buffer('FLOAT', len(pixels), pixels)
+    return gpu.types.GPUTexture(tuple(preview.image_size), format='RGBA8', data=buffer)
+
+
+def _draw_rebake_hover():
+    context = bpy.context
+    gallery = _rebake_gallery(context)
+    if not gallery or gallery["preview"] is None:
+        return
+    image_name, packed = gallery["preview"]
+    image = bpy.data.images.get(image_name)
+    region = context.region
+    sidebar = next((item for item in context.area.regions if item.type == 'UI'), None)
+    if image is None or sidebar is None or not context.space_data.show_region_ui:
+        return
+    scale = context.preferences.system.ui_scale
+    margin = 10 * scale
+    title = 24 * scale
+    columns = 2 if packed else 1
+    right = min(region.width, sidebar.x - region.x) - margin
+    toolbar = next((item for item in context.area.regions if item.type == 'TOOLS'), None)
+    left_limit = margin
+    if toolbar and context.space_data.show_region_toolbar:
+        left_limit = max(left_limit, toolbar.x + toolbar.width - region.x + margin)
+    size = min(300 * scale, (right - left_limit - margin * (columns + 1)) / columns,
+               region.height - title - 3 * margin)
+    if size < 40:
+        return
+    width = columns * size + (columns + 1) * margin
+    height = size + title + 2 * margin
+    left = right - width
+    bottom = max(margin, min(region.height - height - margin,
+                             gallery["mouse"][1] - region.y - height / 2))
+    import blf
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+    from gpu_extras.presets import draw_texture_2d
+
+    if gallery["textures"] is None:
+        gallery["textures"] = tuple(_rebake_gpu_texture(image, alpha)
+                                    for alpha in ((False, True) if packed else (False,)))
+    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    vertices = ((left, bottom), (right, bottom), (right, bottom + height), (left, bottom + height))
+    batch = batch_for_shader(shader, 'TRI_FAN', {"pos": vertices})
+    shader.bind()
+    shader.uniform_float("color", (0.09, 0.09, 0.09, 1.0))
+    batch.draw(shader)
+    blf.size(0, 13 * scale)
+    blf.color(0, 0.92, 0.92, 0.92, 1.0)
+    for index, texture in enumerate(gallery["textures"]):
+        x = left + margin + index * (size + margin)
+        label = ("RGB", "Roughness Alpha")[index] if packed else image.name
+        blf.position(0, x, bottom + size + margin + 5 * scale, 0)
+        blf.draw(0, label)
+        if texture is not None:
+            draw_texture_2d(texture, (x, bottom + margin), size, size)
+
+
+def _draw_rebake_gallery(layout, settings, cards):
+    target = settings.target_object
+    workflow = settings.workflow
+    excluded = set(json.loads(target.get("faidlix_rebake_excluded", "[]")))
+    box = layout.box()
+    for slot, name, image, roughness in cards:
+        row = box.row(align=True)
+        row.scale_y = 1.6
+        split = row.split(factor=0.12, align=True)
+        key = _rebake_key(workflow, slot, name)
+        split.operator("faidlix.toggle_rebake_map", text="", emboss=False,
+                       icon='CHECKBOX_DEHLT' if key in excluded else 'CHECKBOX_HLT').key = key
+        preview = split.row(align=True)
+        content = preview.split(factor=0.88, align=True)
+        label = f"{slot + 1} · {name}" if workflow == 'MULTI' else name
+        op = content.operator("faidlix.hover_rebake_image", text=label, emboss=False,
+                              icon_value=_rebake_preview(image))
+        op.image_name = image.name
+        op.packed = bool(roughness)
+        content.label(text="2" if roughness else "")
+    box.operator("faidlix.bake", text="Bake Enabled Maps").use_map_selection = False
 
 
 class FAIDLIX_OT_bake(Operator):
@@ -4370,9 +4532,16 @@ class FAIDLIX_PT_bakemap(Panel):
             )
         cards = list(_rebake_cards(settings.target_object, workflow)) if existing else []
         button_text = "Re Bake Map" if cards else "New Bake Material"
-        row.operator("faidlix.bake", text=button_text, icon='RENDER_STILL').use_map_selection = bool(cards)
+        gallery = _rebake_gallery(context)
         if cards:
-            row.menu("FAIDLIX_MT_rebake_maps", text="", icon='TRIA_DOWN')
+            split = row.split(factor=0.12, align=True)
+            split.operator("faidlix.toggle_rebake_gallery", text="", emboss=False,
+                           icon='TRIA_DOWN' if gallery else 'TRIA_RIGHT')
+            split.operator("faidlix.bake", text=button_text, icon='RENDER_STILL').use_map_selection = True
+            if gallery:
+                _draw_rebake_gallery(layout, settings, cards)
+        else:
+            row.operator("faidlix.bake", text=button_text, icon='RENDER_STILL').use_map_selection = False
 
         background = layout.box()
         background.label(text="Background Bake", icon='CONSOLE')
@@ -4405,8 +4574,9 @@ class FAIDLIX_PT_bakemap(Panel):
 
 
 classes = (
-    FAIDLIX_MT_preview_rebake_map,
-    FAIDLIX_MT_rebake_maps,
+    FAIDLIX_OT_toggle_rebake_gallery,
+    FAIDLIX_OT_hover_rebake_image,
+    FAIDLIX_OT_show_rebake_hover,
     FAIDLIX_OT_toggle_rebake_map,
     FAIDLIX_OT_uv_unwrap_by_island,
     FaidlixReferenceItem,
@@ -4440,9 +4610,13 @@ classes = (
 
 
 def register():
-    global _REBAKE_PREVIEWS
+    global _REBAKE_PREVIEWS, _REBAKE_HOVER_HANDLE
     import bpy.utils.previews
     _REBAKE_PREVIEWS = bpy.utils.previews.new()
+    if not bpy.app.background:
+        _REBAKE_HOVER_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
+            _draw_rebake_hover, (), 'WINDOW', 'POST_PIXEL')
+    bpy.app.handlers.load_pre.append(_clear_rebake_galleries)
     global _UV_COUNTERPART_DRAW_HANDLE
     global _UV_UNWRAP_ORIGINAL_DRAW
     for cls in classes:
@@ -4479,8 +4653,14 @@ def register():
 
 
 def unregister():
-    global _REBAKE_PREVIEWS
     import bpy.utils.previews
+    global _REBAKE_PREVIEWS, _REBAKE_HOVER_HANDLE
+    _clear_rebake_galleries()
+    if _REBAKE_HOVER_HANDLE is not None:
+        bpy.types.SpaceView3D.draw_handler_remove(_REBAKE_HOVER_HANDLE, 'WINDOW')
+        _REBAKE_HOVER_HANDLE = None
+    if _clear_rebake_galleries in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(_clear_rebake_galleries)
     if _REBAKE_PREVIEWS is not None:
         bpy.utils.previews.remove(_REBAKE_PREVIEWS)
         _REBAKE_PREVIEWS = None
