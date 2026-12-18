@@ -18,8 +18,8 @@ addon_module = os.environ.get('FBXZIP_ADDON_MODULE', 'Faidlix_FBXZip')
 sys.path.insert(0, addon_parent)
 addon = importlib.import_module(addon_module)
 addon.register()
-assert getattr(addon,'bl_info',{'version':addon.ADDON_VERSION})['version'] == (1, 8, 14)
-assert addon.ADDON_VERSION == (1, 8, 14)
+assert getattr(addon,'bl_info',{'version':addon.ADDON_VERSION})['version'] == (1, 8, 15)
+assert addon.ADDON_VERSION == (1, 8, 15)
 assert addon.PACKAGE_ID == 'faidlix_fbx_zip_exporter'
 assert getattr(addon,'bl_info',{'name':addon.FBXZIP_PT_panel.bl_label})['name'] == 'Faidlix_Fbx ZipExporter'
 assert addon.FBXZIP_PT_panel.bl_label == 'Faidlix_Fbx ZipExporter'
@@ -130,11 +130,13 @@ with tempfile.TemporaryDirectory(prefix='fbxzip_smoke_') as folder:
     existing.write_bytes(b'existing file')
     blend_path = Path(folder)/'smoke_001.blend'
     package = Path(folder)/'smoke.zip'
-    result = bpy.ops.export_scene.fbx_zip(filepath=str(package), use_selection=True, bake_anim=False)
+    result = bpy.ops.export_scene.fbx_zip(filepath=str(package), use_selection=True, bake_anim=True, object_types=set())
     assert result == {'FINISHED'}, result
     assert Path(bpy.data.filepath) == blend_path and blend_path.is_file()
     assert existing.read_bytes() == b'existing file'
     options = bpy.context.window_manager.operator_properties_last('export_scene.fbx_zip')
+    assert addon._effective_object_types(options) == {entry[0] for entry in addon._OBJECT_TYPES}
+    assert not addon._has_animation([obj], bpy.context.window_manager.fbxzip_action_items)
     options.object_types = {'MESH'}
     options.include_type_armature = True
     assert options.include_type_mesh and options.include_type_armature

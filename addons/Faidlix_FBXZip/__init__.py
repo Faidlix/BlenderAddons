@@ -2,14 +2,15 @@
 
 Use the Faidlix sidebar button to open the export dialog; configure FBX, Action,
 Unity loop, material, and texture options there before exporting. FBX: Include
-groups scope counts and object types in collapsible sections. Texture export
+groups scope counts and optional object type filters in collapsible sections.
+Animation is enabled only for animated export targets. Texture export
 packs included images and saves the .blend before producing the ZIP.
 """
 
 bl_info = {
     "name": "Faidlix_Fbx ZipExporter",
     "author": "Faidlix",
-    "version": (1, 8, 14),
+    "version": (1, 8, 15),
     "blender": (5, 2, 0),
     "location": "View3D > Sidebar > Faidlix",
     "description": "Export FBX with adjustable Blender FBX options and package used textures into a ZIP.",
@@ -41,7 +42,7 @@ from bpy_extras.io_utils import ExportHelper
 from bl_operators.presets import AddPresetBase
 
 
-ADDON_VERSION = (1, 8, 14)
+ADDON_VERSION = (1, 8, 15)
 PACKAGE_ID = "faidlix_fbx_zip_exporter"
 ACTION_LOOP_KEY = "_faidlix_action_loop"
 REPOSITORY_URL = (
@@ -266,6 +267,19 @@ _OBJECT_TYPES = (
 )
 
 
+def _effective_object_types(operator):
+    return operator.object_types or {identifier for identifier, _, _ in _OBJECT_TYPES}
+
+
+def _update_export_scope(operator, context):
+    if getattr(getattr(context, "space_data", None), "type", None) != 'FILE_BROWSER':
+        return
+    objects = _export_objects(context, operator)
+    _refresh_action_items(context.window_manager, objects, preserve=True)
+    _refresh_material_items(context.window_manager, objects, preserve=True)
+    _refresh_texture_items(context.window_manager, objects, operator.package_all_textures, preserve=True)
+
+
 def _object_type_checkbox(identifier, label):
     def set_enabled(operator, enabled):
         types = operator.object_types
@@ -300,8 +314,21 @@ def _export_objects(context, operator):
         objects = [obj for obj in objects if obj.select_get()]
     if operator.use_visible:
         objects = [obj for obj in objects if obj.visible_get()]
-    return [obj for obj in objects if obj.type in operator.object_types
-            or (obj.type not in {'EMPTY', 'CAMERA', 'LIGHT', 'ARMATURE', 'MESH'} and 'OTHER' in operator.object_types)]
+    types = _effective_object_types(operator)
+    return [obj for obj in objects if obj.type in types
+            or (obj.type not in {'EMPTY', 'CAMERA', 'LIGHT', 'ARMATURE', 'MESH'} and 'OTHER' in types)]
+
+
+def _has_animation(objects, action_items):
+    if action_items:
+        return True
+    for obj in objects:
+        data = obj.data
+        for owner in (obj, data, getattr(data, "shape_keys", None)):
+            anim = getattr(owner, "animation_data", None)
+            if anim and (anim.action or any(track.strips for track in anim.nla_tracks) or anim.drivers):
+                return True
+    return False
 
 
 def _input(node, *names):
@@ -430,7 +457,7 @@ def _sync_to_native(operator):
     for name in _SYNC_PROPERTIES:
         if hasattr(operator, name) and hasattr(native, name):
             try:
-                setattr(native, name, getattr(operator, name))
+                setattr(native, name, _effective_object_types(operator) if name == "object_types" else getattr(operator, name))
                 copied += 1
             except (TypeError, ValueError):
                 pass
@@ -1303,15 +1330,16 @@ class FBXZIP_OT_export(Operator, ExportHelper):
     filename_ext = ".zip"
     filter_glob: StringProperty(default="*.zip", options={"HIDDEN"})
 
-    use_selection: BoolProperty(name="Selected Objects", default=True)
-    use_visible: BoolProperty(name="Visible Objects", default=False)
-    use_active_collection: BoolProperty(name="Active Collection", default=False)
-    collection: StringProperty(name="Collection", default="")
+    use_selection: BoolProperty(name="Selected Objects", default=True, update=_update_export_scope)
+    use_visible: BoolProperty(name="Visible Objects", default=False, update=_update_export_scope)
+    use_active_collection: BoolProperty(name="Active Collection", default=False, update=_update_export_scope)
+    collection: StringProperty(name="Collection", default="", update=_update_export_scope)
     object_types: EnumProperty(
         name="Object Types",
         options={"ENUM_FLAG"},
         items=_OBJECT_TYPES,
-        default={"ARMATURE", "MESH", "OTHER"},
+        default=set(),
+        update=_update_export_scope,
     )
     for identifier, label, _description in _OBJECT_TYPES:
         __annotations__[f"include_type_{identifier.lower()}"] = _object_type_checkbox(identifier, label)
@@ -1398,6 +1426,7 @@ class FBXZIP_OT_export(Operator, ExportHelper):
 
     def invoke(self, context, event):
         _sync_from_native(self)
+        self.object_types = set()
         objects = _export_objects(context, self)
         _refresh_action_items(context.window_manager, objects, preserve=False)
         _refresh_texture_items(context.window_manager, objects, self.package_all_textures, preserve=False)
@@ -1467,7 +1496,12 @@ class FBXZIP_OT_export(Operator, ExportHelper):
             for name in ("use_mesh_modifiers", "use_mesh_modifiers_render", "mesh_smooth_type", "colors_type", "prioritize_active_color", "use_subsurf", "use_mesh_edges", "use_tspace", "use_triangles", "use_custom_props", "add_leaf_bones", "primary_bone_axis", "secondary_bone_axis", "use_armature_deform_only", "armature_nodetype"):
                 box.prop(self, name)
         box = self._section(layout, "animation", "FBX: Animation")
-        if box is not None:
+        action_items = context.window_manager.fbxzip_action_items
+        has_animation = _has_animation(_export_objects(context, self), action_items)
+        if box is not None and not has_animation:
+            box.enabled = False
+            box.label(text="沒有可匯出的動畫", icon="INFO")
+        elif box is not None:
             row = box.row(align=True)
             row.prop(self, "bake_anim")
             unity_row = row.row(align=True)
@@ -1476,7 +1510,7 @@ class FBXZIP_OT_export(Operator, ExportHelper):
             action_box = box.column()
             action_box.enabled = self.bake_anim
             action_box.prop(self, "select_actions")
-            if self.select_actions:
+            if self.select_actions and action_items:
                 action_box.template_list(FBXZIP_UL_actions.__name__, "", context.window_manager, "fbxzip_action_items", context.window_manager, "fbxzip_action_index", rows=7)
                 row = action_box.row(align=True)
                 row.operator(FBXZIP_OT_action_select.bl_idname, text="全部選取").mode = 'ALL'
@@ -1504,7 +1538,9 @@ class FBXZIP_OT_export(Operator, ExportHelper):
             "bake_anim_use_nla_strips", "bake_anim_use_all_actions", "bake_anim_force_startend_keying", "bake_anim_step",
             "bake_anim_simplify_factor", "path_mode", "embed_textures", "batch_mode", "use_batch_own_dir", "use_metadata",
         )
-        return {name: getattr(self, name) for name in names} | {"filepath": filepath}
+        return {name: getattr(self, name) for name in names} | {
+            "filepath": filepath, "object_types": _effective_object_types(self),
+        }
 
     def execute(self, context):
         if not self.filepath.lower().endswith(".zip"):
@@ -1517,8 +1553,9 @@ class FBXZIP_OT_export(Operator, ExportHelper):
             self.report({"ERROR"}, "沒有可輸出的物件")
             return {"CANCELLED"}
         _refresh_material_items(context.window_manager, objects, preserve=True)
-        if self.bake_anim and self.select_actions:
-            _refresh_action_items(context.window_manager, objects, preserve=True)
+        _refresh_action_items(context.window_manager, objects, preserve=True)
+        has_animation = _has_animation(objects, context.window_manager.fbxzip_action_items)
+        if self.bake_anim and self.select_actions and context.window_manager.fbxzip_action_items:
             selected_actions = [item for item in context.window_manager.fbxzip_action_items if item.include]
             if not selected_actions:
                 self.report({"ERROR"}, "請至少勾選一個 Action")
@@ -1608,6 +1645,7 @@ class FBXZIP_OT_export(Operator, ExportHelper):
                     progress.update(38, "準備動畫 Actions")
                     action_states = _setup_action_strips(objects, selected_actions)
                 options = self._fbx_options(fbx_path)
+                options["bake_anim"] = self.bake_anim and has_animation
                 if selected_actions:
                     options['bake_anim_use_all_actions'] = False
                     options['bake_anim_use_nla_strips'] = True
